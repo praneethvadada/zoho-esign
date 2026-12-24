@@ -1,0 +1,88 @@
+# Testing
+
+## 1. Automated tests
+
+```bash
+docker compose up -d mysql     # from the repository root (MySQL 8.4 on 127.0.0.1:3307)
+cd backend && npm test
+```
+
+| Suite | File | Needs | Covers |
+|---|---|---|---|
+| Unit (30 tests) | `tests/unit.test.js` | nothing | AES-GCM encryption and tamper detection, password hashing, webhook HMAC (valid, wrong, hex, re-serialised body, missing secret), status mapping, field mapping (grouped format, page_no, rounding), send-readiness validation, signer schemas, signing-order normalisation, file sniffing, data-centre URLs, permissions |
+| Integration (24 tests) | `tests/integration.test.js` | MySQL | The real Express app and MySQL against a **mock Zoho server** (`tests/helpers/mockZoho.js`) that implements Accounts OAuth and the Sign endpoints with documented request and response shapes |
+
+The integration suite drops and recreates its own `zoho_esign_test` database.
+
+- Point it at another MySQL with `TEST_DB_HOST`, `TEST_DB_PORT` (or `TEST_DB_SOCKET` for a Unix socket), `TEST_DB_USER` and `TEST_DB_PASSWORD`.
+- Set `SKIP_DB_TESTS=1` to skip it.
+
+### Integration test coverage
+
+| Area | What is verified |
+|---|---|
+| OAuth connection | State cookie checked. Forged state rejected. Untrusted `accounts-server` refused, so the client secret is never sent there. Refresh token stored encrypted. Connection verify call works. |
+| Access-token refresh | When Zoho answers 401, the client refreshes the token once and retries. |
+| Upload | Valid PDF accepted. Spoofed content and `.txt` rejected. Multi-file upload creates one draft per file. |
+| RBAC | Viewers cannot upload or edit. Senders cannot see or download others' documents (404). |
+| Recipients | Per-field 422 errors. Sequential order. SIGN, APPROVER and VIEW recipients. EMAIL and NONE verification. |
+| Field validation | Send refused while signers lack Signature fields or approvers lack fields. |
+| Send | Zoho receives the file, actions, order, verification, expiry and reminders. Fields go to the correct `action_id` even when Zoho returns actions in a different order. |
+| Duplicate protection | Three concurrent sends produce exactly one submit. Sent documents cannot be re-sent, edited or deleted. |
+| Webhooks | Bad or missing signature rejected. Valid signature accepted. Duplicate body ignored. Signer marked SIGNED with Zoho's timestamp. Logged exactly once across webhook and sync. |
+| Completion | Signed PDF and certificate downloaded once, stored separately from the original, served intact, hidden from other users. Approver shown as APPROVED. |
+| Out-of-order events | A late "viewed" event does not regress a signed recipient or a completed document. |
+| Declined | Reason recorded on the signer and included in the owner's notification. |
+| Expired | Fallback scheduler picks it up with no webhook. |
+| Recall and remind | Recall works. Reminder cooldown enforced (429). |
+| API failures | 503 on reads retried with backoff. A failed submit marks the document `failed` with Zoho's message, and the retry deletes the stale Zoho draft. A failed create is **not** retried (no duplicate envelopes). |
+| Dashboard | Stats per user. Filters, search by recipient email, sorting, pagination. Sort-column injection rejected. |
+| Audit | Full activity trail recorded. |
+
+### UI walkthrough (headless Chrome)
+
+During development the built frontend was driven end to end with Puppeteer against the mock Zoho server: login, upload, three recipients, placing and dragging fields on a rendered 2-page PDF, review, send, a signing webhook, a completion webhook, then the details, activity, preview, dashboard, completed, settings, notifications and mobile views. No page errors, console errors or 5xx responses occurred. The payload received by the mock Zoho server had the expected grouped fields with `page_no: 1` for the second page.
+
+## 2. Manual testing against the Zoho Sign sandbox
+
+The mock proves our side of the contract. These checks prove Zoho's side, and **must be done before production**.
+
+### Setup
+
+1. Ask Zoho to enable the sandbox (Enterprise plan: email `support@zohosign.com`). Then go to **Settings › Developer settings › Sandbox › Create**.
+   - Sandbox documents are watermarked, use no credits, and are limited to 200 sends a month and 100 stored documents.
+   - Recipients and users need verified email addresses.
+2. Create a *Server-based application* in the API console for your data centre (`https://api-console.zoho.<dc>`). Use the redirect URI `<APP_BASE_URL>/api/zoho-sign/callback`.
+3. In `backend/.env`, set `ZOHO_SIGN_ENVIRONMENT=sandbox`, the client ID and secret, the redirect URI and `ZOHO_SIGN_DATA_CENTER`.
+   - The sandbox API host is `signsandbox.zoho.<dc>`. If Zoho gives you a different host, set `ZOHO_SIGN_API_BASE_URL`.
+4. Expose the backend publicly for webhooks, e.g. `cloudflared tunnel --url http://localhost:4000`.
+   - In the sandbox, add a webhook with callback `<public URL>/api/webhooks/zoho-sign`, all document and recipient events, and an HMAC secret.
+   - Put the same secret in `ZOHO_SIGN_WEBHOOK_SECRET`.
+
+### Checklist
+
+| # | Scenario | Steps | Expected |
+|---|---|---|---|
+| 1 | OAuth connection | Settings › Zoho Sign › Connect, approve, then **Test connection** | "Connected". Test passes. `zoho_sign_connections` holds an encrypted token. |
+| 2 | Token refresh | Wait over an hour (or restart the server), then open a document and use **Refresh status** | Works. The log shows "Zoho access token refreshed". |
+| 3 | Upload | Upload a PDF, a DOCX and a renamed `.exe` | PDF and DOCX accepted. The fake file is rejected. |
+| 4 | Single recipient | One signer with a signature field. Send, then sign from the email | Document becomes Completed. Signed PDF and certificate are downloadable. |
+| 5 | Multiple recipients, sequential | Signers A then B, sequential | B is emailed only after A signs. Status is Partially signed after A. |
+| 6 | Parallel | Same two signers, parallel | Both are emailed at once. |
+| 7 | **Field positioning** ⚠ | Place fields near the four corners and the centre of page 1 and page 2. Send, then open the signing link | **Fields appear exactly where placed.** If they are offset, scaled or mirrored vertically, adjust `toZohoField` in `zohoSign.constants.js` (see below). |
+| 8 | **Fields payload format** ⚠ | Scenario 4 | Zoho accepts the grouped `fields` object. If submit fails with a field-format error, set `ZOHO_SIGN_FIELDS_FORMAT=flat`. |
+| 9 | Declined | Decline as a recipient with a reason | Status Declined. The reason appears on the recipient and in the notification. |
+| 10 | Expired | Send with tomorrow's expiry and let it lapse, or extend in Zoho | Status Expired via webhook, or via the scheduler within `ZOHO_SIGN_SYNC_INTERVAL_SECONDS`. |
+| 11 | Status sync without webhooks | Disable the webhook in Zoho, then sign | Status still updates within the sync interval. |
+| 12 | **Webhook signature** ⚠ | Watch the server log during scenario 4 | No "Rejected Zoho webhook" entries. If `bad_signature` appears, compare with the verification snippet Zoho shows on the webhook configuration screen. |
+| 13 | Recall and remind | Recall an in-progress document. Remind on another | Recall: recipients' links stop working. Remind: recipients get an email. |
+| 14 | Verification methods | One signer each with Email, SMS and Offline verification | Zoho asks for the corresponding code. |
+| 15 | API failure | Temporarily set a wrong `ZOHO_SIGN_API_BASE_URL` and send | Document becomes `failed` with a clear error. After fixing it, a resend works. |
+
+⚠ marks behaviour the Zoho documentation does not fully specify. See section 2 of `docs/IMPLEMENTATION_PLAN.md`. The code isolates each assumption so a sandbox finding is a one-line change.
+
+### Test vs production documents
+
+- Every document records the environment it was sent through (`zoho_environment`).
+- The UI shows a **TEST** badge on sandbox documents and a site-wide banner while `ZOHO_SIGN_ENVIRONMENT=sandbox`.
+- Switching to `production` changes only new sends. Existing sandbox documents keep their TEST badge.

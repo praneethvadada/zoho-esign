@@ -1,0 +1,150 @@
+/**
+ * Zoho Sign API operations. One function per documented endpoint; no
+ * business rules here (those live in documents/zohoSign.sync/controller).
+ *
+ * Reference: https://www.zoho.com/sign/api/document-managment.html
+ */
+import { zohoRequest } from './zohoSign.client.js';
+import { VERIFICATION_TO_ZOHO, buildActionFields } from './zohoSign.constants.js';
+import { decrypt } from '../../services/crypto.service.js';
+import { ZohoApiError } from '../../utils/errors.js';
+
+function requireRequests(data, operation) {
+  if (!data?.requests || typeof data.requests !== 'object') {
+    throw new ZohoApiError({ message: 'Unexpected response: "requests" is missing', operation, body: data });
+  }
+  return data.requests;
+}
+
+/** Build the "actions" array for document creation from our signer rows. */
+export function buildActions(signers, { isSequential }) {
+  return signers.map((s, index) => {
+    const action = {
+      action_type: s.action_type,
+      recipient_name: s.recipient_name,
+      recipient_email: s.recipient_email,
+      // Zoho ignores order for parallel requests; send it anyway for clarity.
+      signing_order: isSequential ? s.signing_order : index + 1,
+      ...VERIFICATION_TO_ZOHO[s.verification_type],
+    };
+    if (s.verification_type === 'OFFLINE' && s.verification_code_encrypted) {
+      action.verification_code = decrypt(s.verification_code_encrypted);
+    }
+    if (s.verification_type === 'SMS') {
+      action.recipient_countrycode = s.recipient_country_code;
+      action.recipient_phonenumber = s.recipient_phone;
+    }
+    if (s.private_notes) action.private_notes = s.private_notes;
+    return action;
+  });
+}
+
+/**
+ * POST /requests (multipart): upload the file and create a draft with recipients.
+ * Not retried automatically: a retry after a lost response could create a duplicate draft.
+ */
+export async function createRequest({ requestName, notes, isSequential, expirationDays, emailReminders, reminderPeriod, signers, file }) {
+  const payload = {
+    requests: {
+      request_name: requestName,
+      is_sequential: Boolean(isSequential),
+      actions: buildActions(signers, { isSequential }),
+    },
+  };
+  if (notes) payload.requests.notes = notes;
+  if (expirationDays) payload.requests.expiration_days = expirationDays;
+  payload.requests.email_reminders = Boolean(emailReminders);
+  if (emailReminders && reminderPeriod) payload.requests.reminder_period = reminderPeriod;
+
+  const data = await zohoRequest('requests.create', {
+    method: 'POST',
+    path: '/requests',
+    multipartFactory: () => {
+      const form = new FormData();
+      form.append('data', JSON.stringify(payload));
+      form.append('file', new Blob([file.buffer], { type: file.mimeType }), file.name);
+      return form;
+    },
+  });
+  const requests = requireRequests(data, 'requests.create');
+  if (!requests.request_id) throw new ZohoApiError({ message: 'Create response has no request_id', operation: 'requests.create', body: data });
+  return requests;
+}
+
+/**
+ * POST /requests/{id}/submit: attach fields to each action and send.
+ * @param {Array<{actionId:string, actionType:string, fields:object[]}>} actions
+ */
+export async function submitRequest(requestId, { documentId, actions }) {
+  let offset = 0;
+  const zohoActions = actions.map((a) => {
+    const entry = { action_id: a.actionId, action_type: a.actionType };
+    if (a.fields.length) {
+      entry.fields = buildActionFields(a.fields, { documentId, actionId: a.actionId, offset });
+      offset += a.fields.length;
+    }
+    return entry;
+  });
+  const data = await zohoRequest('requests.submit', {
+    method: 'POST',
+    path: `/requests/${encodeURIComponent(requestId)}/submit`,
+    form: { data: JSON.stringify({ requests: { actions: zohoActions } }) },
+  });
+  return requireRequests(data, 'requests.submit');
+}
+
+/** GET /requests/{id}: authoritative status of a request and its recipients. */
+export async function getRequest(requestId) {
+  const data = await zohoRequest('requests.get', { method: 'GET', path: `/requests/${encodeURIComponent(requestId)}` });
+  return requireRequests(data, 'requests.get');
+}
+
+/** POST /requests/{id}/remind: email pending recipients again. */
+export async function remindRecipients(requestId) {
+  return zohoRequest('requests.remind', { method: 'POST', path: `/requests/${encodeURIComponent(requestId)}/remind` });
+}
+
+/** POST /requests/{id}/recall: cancel signing. Recipients can no longer view or sign. */
+export async function recallRequest(requestId) {
+  return zohoRequest('requests.recall', { method: 'POST', path: `/requests/${encodeURIComponent(requestId)}/recall` });
+}
+
+/** PUT /requests/{id}/delete: move a request to Zoho's trash (used to discard failed drafts). */
+export async function deleteRequest(requestId, { recallInProgress = false, reason } = {}) {
+  const form = {};
+  if (recallInProgress) form.recall_inprogress = 'true';
+  if (reason) form.reason = reason;
+  return zohoRequest('requests.delete', {
+    method: 'PUT',
+    path: `/requests/${encodeURIComponent(requestId)}/delete`,
+    form,
+    idempotent: true,
+  });
+}
+
+/** GET /requests/{id}/pdf: the signed document (PDF, or ZIP for multi-file requests). */
+export async function downloadSignedDocument(requestId) {
+  const result = await zohoRequest('requests.pdf', {
+    method: 'GET',
+    path: `/requests/${encodeURIComponent(requestId)}/pdf`,
+    responseType: 'binary',
+  });
+  if (!result?.buffer) throw new ZohoApiError({ message: 'Signed document download returned no file', operation: 'requests.pdf' });
+  return result;
+}
+
+/** GET /requests/{id}/completioncertificate: the audit certificate (PDF). */
+export async function downloadCompletionCertificate(requestId) {
+  const result = await zohoRequest('requests.certificate', {
+    method: 'GET',
+    path: `/requests/${encodeURIComponent(requestId)}/completioncertificate`,
+    responseType: 'binary',
+  });
+  if (!result?.buffer) throw new ZohoApiError({ message: 'Certificate download returned no file', operation: 'requests.certificate' });
+  return result;
+}
+
+/** GET /fieldtypes: cheap authenticated call used to verify a connection works. */
+export async function getFieldTypes() {
+  return zohoRequest('fieldtypes.list', { method: 'GET', path: '/fieldtypes' });
+}

@@ -1,0 +1,206 @@
+# API reference
+
+Base URL: `http://localhost:4000/api` (development). All responses are JSON unless noted.
+
+## Conventions
+
+| Topic | Rule |
+|---|---|
+| Authentication | Session cookie `zs_session` (httpOnly, SameSite=Lax), issued by `POST /auth/login`. |
+| CSRF | Every non-GET request must send `X-Requested-With: XMLHttpRequest`. Webhooks are exempt. |
+| Errors | `{"error": {"code": "...", "message": "...", "details": [...]}}`. Validation errors (422) list `{path, message}` per field. |
+| Access | `admin`: everything. `sender`: own documents. `viewer`: read-only on all documents. A document you cannot read returns **404**, not 403. |
+| Zoho errors | Failed Zoho calls return **502** with `code: ZOHO_API_ERROR`. Zoho not connected returns **503** with `ZOHO_NOT_CONNECTED`. |
+
+For curl, keep a cookie jar:
+
+```bash
+H='-H X-Requested-With:XMLHttpRequest'
+curl -c jar -b jar $H -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"…"}' http://localhost:4000/api/auth/login
+```
+
+---
+
+## Authentication
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/auth/login` | `{email, password}` → user + permissions. Rate limited to 10 failures per 15 min. |
+| POST | `/auth/logout` | Clears the session cookie. |
+| GET | `/auth/me` | Current user. |
+
+## Zoho Sign connection
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| GET | `/zoho-sign/connect` | admin | Redirects to Zoho's consent screen. `?format=json` returns `{url}` instead. Sets a short-lived state cookie. |
+| GET | `/zoho-sign/callback` | admin | Zoho redirects here. The code is exchanged, the refresh token is encrypted and stored, and the browser is redirected to `/settings/zoho?connected=1` or `?error=<reason>`. |
+| GET | `/zoho-sign/connection-status` | any | `{configured, connected, source, environment, is_test_mode, data_center, connection_status}`. Admins also get the API URL, webhook info and sync settings. `?verify=true` (admin) refreshes a token and makes one test call. |
+| POST | `/zoho-sign/disconnect` | admin | Revokes the refresh token at Zoho and disconnects. |
+
+## Documents
+
+### `POST /documents/upload`
+
+Multipart form fields:
+
+| Field | Description |
+|---|---|
+| `files` | 1–10 files (PDF, DOC, DOCX), each up to `MAX_UPLOAD_MB`. Repeat the field for multiple files. |
+| `metadata` | Optional JSON array, one object per file: `[{document_name, description, category}]`. |
+| `document_name`, `description`, `category` | Optional fallback values for a single file. |
+
+Each file becomes its own draft. The content is verified by magic bytes, and encrypted PDFs are rejected.
+
+```bash
+curl -b jar $H -F files=@contract.pdf -F document_name='Service agreement' -F category=Contracts \
+  http://localhost:4000/api/documents/upload
+```
+
+→ `201 {"data": [ {document…} ]}`
+
+### `GET /documents`
+
+| Query | Values |
+|---|---|
+| `search` | Matches name, description, ID, recipient name or email. |
+| `status` | `draft`, `sending`, `awaiting_signature`, `partially_signed`, `completed`, `declined`, `expired`, `recalled`, `failed`, or `sent` (everything that has left draft). |
+| `category`, `environment` | Exact match (`environment` is `sandbox` or `production`). |
+| `sort` | `id`, `document_name`, `created_at`, `updated_at`, `document_status`, `signer_count`. |
+| `order` | `asc` or `desc`. |
+| `page`, `pageSize` | `pageSize` is 1–100. |
+
+→ `{"data": [{id, document_name, category, document_status, zoho_environment, signer_count, signed_count, has_signed_file, has_certificate, created_at, updated_at, …}], "pagination": {page, pageSize, total, totalPages}}`
+
+### Other document endpoints
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/documents/stats` | Dashboard counts: `total`, `draft`, `sent_for_signature`, `awaiting_signature`, `partially_signed`, `completed`, `declined`, `expired`, `recalled`, `failed`. Scoped to what the user can see. |
+| GET | `/documents/categories` | Distinct categories. |
+| GET | `/documents/:id` | Document, `signers[]`, `fields[]` and `capabilities` (which actions this user may take now). |
+| PUT | `/documents/:id` | `{document_name?, description?, category?}`. The name can only change before sending. |
+| DELETE | `/documents/:id` | Soft delete, allowed for draft, failed, recalled, declined and expired. Completed documents cannot be deleted. |
+| GET | `/documents/:id/activity` | Audit trail, newest first. |
+
+### `PUT /documents/:id/signers` (drafts only)
+
+```json
+{
+  "is_sequential": true,
+  "signers": [
+    { "recipient_name": "Priya Client", "recipient_email": "priya@client.example", "designation": "Director",
+      "signing_order": 1, "action_type": "SIGN", "verification_type": "EMAIL" },
+    { "recipient_name": "Rahul", "recipient_email": "rahul@acme.example", "recipient_country_code": "+91",
+      "recipient_phone": "9876543210", "signing_order": 2, "action_type": "APPROVER", "verification_type": "SMS" },
+    { "recipient_name": "Archive", "recipient_email": "archive@acme.example", "signing_order": 3,
+      "action_type": "VIEW", "verification_type": "NONE" }
+  ]
+}
+```
+
+| Field | Rules |
+|---|---|
+| `action_type` | `SIGN`, `APPROVER` or `VIEW`. At least one recipient must sign or approve. |
+| `verification_type` | `EMAIL`, `SMS` (needs a phone and country code), `OFFLINE` (needs `verification_code`, 4–32 chars, stored encrypted and never returned), or `NONE`. |
+| `signing_order` | Renumbered 1..n for sequential signing. Every recipient gets 1 for parallel. |
+| `id` | Send an existing signer's `id` to update it and keep its fields. Signers that are left out are deleted along with their fields. |
+
+### `PUT /documents/:id/fields` (drafts only)
+
+```json
+{
+  "pages": [{ "width": 612, "height": 792 }],
+  "fields": [
+    { "signer_id": 12, "field_type": "SIGNATURE", "required": true,
+      "field_position": { "page": 0, "x": 72, "y": 650, "width": 150, "height": 40 } }
+  ]
+}
+```
+
+| Field | Rules |
+|---|---|
+| `field_type` | `SIGNATURE`, `INITIALS`, `FULL_NAME`, `EMAIL`, `DATE` (signing date), `TEXT` (optional `default_value`) or `CHECKBOX`. |
+| `field_position` | PDF points from the page's **top-left** corner. `page` is 0-based. |
+| `pages` | Page sizes measured by the editor. Used to reject fields that fall off the page. |
+
+## Signing
+
+### `POST /documents/:id/send-for-signature`
+
+```json
+{
+  "email_subject": "Please sign: Service agreement",
+  "email_message": "Hi, please review and sign.",
+  "expiration_date": "2027-01-15",
+  "email_reminders": true,
+  "reminder_period": 3,
+  "is_sequential": true
+}
+```
+
+The server validates the stored file (SHA-256), the recipients and the field assignments. Every signer needs a Signature field, every approver at least one field, and view-only recipients cannot have fields.
+
+It then locks the document (`draft|failed → sending`), creates the Zoho request, submits it with fields, and returns the updated document.
+
+| Response | Meaning |
+|---|---|
+| 200 | Sent. `document_status` is `awaiting_signature`. |
+| 409 | Already sent or being sent (duplicate-submission protection). |
+| 422 | Not ready to send. `details` lists every problem. |
+| 502 | Zoho rejected the request. The document becomes `failed` and keeps `last_error`. Sending again discards the stale Zoho draft first. |
+
+### Status, reminders and recall
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/documents/:id/signing-status` | Local status plus signers. `?refresh=true` fetches the latest from Zoho (throttled per document by `ZOHO_SIGN_MANUAL_REFRESH_MIN_SECONDS`). |
+| POST | `/documents/:id/remind` | Zoho re-emails pending recipients. One reminder per `ZOHO_SIGN_REMIND_COOLDOWN_MINUTES` (429 otherwise). |
+| POST | `/documents/:id/recall` | `{reason?}`. Cancels signing at Zoho. Only for `awaiting_signature` and `partially_signed`. |
+
+## Downloads
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/documents/:id/original` | The uploaded file, unchanged. |
+| GET | `/documents/:id/signed` | The signed PDF from Zoho, available once completed. |
+| GET | `/documents/:id/certificate` | Zoho's completion certificate. |
+
+`?disposition=inline` serves PDFs inline for preview. Every download re-verifies the file's SHA-256 and writes an audit entry. Files are sent with `Cache-Control: private, no-store`.
+
+## Notifications
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/notifications?unread=true&limit=30` | `{data, unreadCount}`. |
+| POST | `/notifications/:id/read` | |
+| POST | `/notifications/read-all` | |
+
+Notification types: `document_sent`, `signing_pending`, `recipient_signed`, `document_completed`, `document_declined`, `document_expired`, `document_recalled`, `send_failed`. They are also emailed to the document owner when SMTP is configured.
+
+## Webhooks
+
+### `POST /webhooks/zoho-sign`
+
+Called by Zoho Sign. No session is used. The request is authenticated by `X-ZS-WEBHOOK-SIGNATURE` = base64(HMAC-SHA256(secret, raw body)).
+
+| Response | Meaning |
+|---|---|
+| 200 `{"status":"received"}` | Stored. Processed asynchronously. |
+| 200 `{"status":"duplicate"}` | The identical body was already received. |
+| 401 | Bad or missing signature, or a stale `X-ZS-WEBHOOK-TIMESTAMP` when `ZOHO_SIGN_WEBHOOK_MAX_AGE_SECONDS > 0`. |
+| 503 | No secret is configured. Webhooks are always rejected in that case unless `ZOHO_SIGN_WEBHOOK_ALLOW_UNSIGNED=true` outside production. |
+
+Test locally:
+
+```bash
+BODY='{"requests":{"request_id":"<zoho request id>"},"notifications":{"operation_type":"RequestCompleted"}}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$ZOHO_SIGN_WEBHOOK_SECRET" -binary | base64)
+curl -X POST http://localhost:4000/api/webhooks/zoho-sign -H 'Content-Type: application/json' \
+  -H "X-ZS-WEBHOOK-SIGNATURE: $SIG" --data "$BODY"
+```
+
+## Health
+
+`GET /health` → `{"status":"ok","environment":"sandbox"}`

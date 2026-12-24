@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { before, describe, test } from 'node:test';
+
+process.env.NODE_ENV = 'test';
+process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+process.env.ZOHO_SIGN_WEBHOOK_SECRET = 'unit-secret';
+
+let cryptoSvc, webhook, constants, validation, fileType, docService, zohoConfig, permissions;
+
+before(async () => {
+  cryptoSvc = await import('../services/crypto.service.js');
+  webhook = await import('../modules/zoho-sign/zohoSign.webhook.js');
+  constants = await import('../modules/zoho-sign/zohoSign.constants.js');
+  validation = await import('../modules/zoho-sign/zohoSign.validation.js');
+  fileType = await import('../utils/fileType.js');
+  docService = await import('../modules/documents/documents.service.js');
+  zohoConfig = await import('../config/zohoSign.config.js');
+  permissions = await import('../config/permissions.js');
+});
+
+describe('crypto.service', () => {
+  test('encrypt/decrypt round-trips and uses a fresh IV each time', () => {
+    const a = cryptoSvc.encrypt('1000.refresh.token');
+    const b = cryptoSvc.encrypt('1000.refresh.token');
+    assert.notEqual(a, b);
+    assert.ok(!a.includes('refresh'));
+    assert.equal(cryptoSvc.decrypt(a), '1000.refresh.token');
+  });
+
+  test('decrypt rejects tampered ciphertext (GCM auth tag)', () => {
+    const parts = cryptoSvc.encrypt('secret').split(':');
+    const ct = Buffer.from(parts[3], 'base64');
+    ct[0] ^= 0xff;
+    parts[3] = ct.toString('base64');
+    assert.throws(() => cryptoSvc.decrypt(parts.join(':')));
+  });
+
+  test('password hashing verifies only the right password', async () => {
+    const hash = await cryptoSvc.hashPassword('a-long-password');
+    assert.equal(await cryptoSvc.verifyPassword('a-long-password', hash), true);
+    assert.equal(await cryptoSvc.verifyPassword('wrong-password', hash), false);
+    assert.equal(await cryptoSvc.verifyPassword('x', 'garbage'), false);
+  });
+});
+
+describe('webhook signature verification', () => {
+  const body = Buffer.from('{"requests":{"request_id":"1"},"notifications":{"operation_type":"RequestCompleted"}}');
+
+  test('accepts base64(HMAC-SHA256(key=secret, msg=raw body))', () => {
+    const signature = crypto.createHmac('sha256', 'unit-secret').update(body).digest('base64');
+    assert.deepEqual(webhook.verifyWebhookSignature({ rawBody: body, signature }), { ok: true });
+  });
+
+  test('rejects a wrong, missing or hex-encoded signature', () => {
+    const hex = crypto.createHmac('sha256', 'unit-secret').update(body).digest('hex');
+    assert.equal(webhook.verifyWebhookSignature({ rawBody: body, signature: hex }).ok, false);
+    assert.equal(webhook.verifyWebhookSignature({ rawBody: body, signature: undefined }).reason, 'missing_signature');
+    const other = crypto.createHmac('sha256', 'other').update(body).digest('base64');
+    assert.equal(webhook.verifyWebhookSignature({ rawBody: body, signature: other }).reason, 'bad_signature');
+  });
+
+  test('rejects a body modified after signing (e.g. re-serialised JSON)', () => {
+    const signature = crypto.createHmac('sha256', 'unit-secret').update(body).digest('base64');
+    const reserialised = Buffer.from(JSON.stringify(JSON.parse(body.toString()), null, 2));
+    assert.equal(webhook.verifyWebhookSignature({ rawBody: reserialised, signature }).ok, false);
+  });
+
+  test('without a configured secret, webhooks are rejected', () => {
+    const r = webhook.verifyWebhookSignature({ rawBody: body, signature: 'x', secret: '' });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'secret_not_configured');
+  });
+
+  test('parseWebhookPayload tolerates missing optional keys', () => {
+    const e = webhook.parseWebhookPayload({ requests: { request_id: 123 }, notifications: { operation_type: 'RequestViewed', performed_at: 1555062604837, action_id: 9 } });
+    assert.equal(e.requestId, '123');
+    assert.equal(e.actionId, '9');
+    assert.equal(e.performedAt.toISOString(), new Date(1555062604837).toISOString());
+    assert.equal(webhook.parseWebhookPayload({}).requestId, null);
+  });
+});
+
+describe('status mapping', () => {
+  const signers = (statuses) => statuses.map((s, i) => ({ id: i + 1, action_type: 'SIGN', action_status: s }));
+
+  test('in-progress requests map to awaiting or partially signed', () => {
+    assert.equal(constants.mapRequestStatus('inprogress', signers(['UNOPENED', 'VIEWED'])), 'awaiting_signature');
+    assert.equal(constants.mapRequestStatus('inprogress', signers(['SIGNED', 'UNOPENED'])), 'partially_signed');
+  });
+
+  test('terminal Zoho statuses, including both spellings of declined', () => {
+    assert.equal(constants.mapRequestStatus('completed', []), 'completed');
+    assert.equal(constants.mapRequestStatus('declined', []), 'declined');
+    assert.equal(constants.mapRequestStatus('rejected', []), 'declined');
+    assert.equal(constants.mapRequestStatus('expired', []), 'expired');
+    assert.equal(constants.mapRequestStatus('recalled', []), 'recalled');
+  });
+
+  test('unknown or draft statuses carry no change', () => {
+    assert.equal(constants.mapRequestStatus('draft', []), null);
+    assert.equal(constants.mapRequestStatus('something_new', []), null);
+  });
+
+  test('viewers do not count towards "partially signed"', () => {
+    const list = [
+      { action_type: 'VIEW', action_status: 'VIEWED' },
+      { action_type: 'SIGN', action_status: 'UNOPENED' },
+    ];
+    assert.equal(constants.mapRequestStatus('inprogress', list), 'awaiting_signature');
+  });
+
+  test('action statuses normalise; approvers become APPROVED', () => {
+    assert.equal(constants.normaliseActionStatus('SIGNED', 'SIGN'), 'SIGNED');
+    assert.equal(constants.normaliseActionStatus('SIGNED', 'APPROVER'), 'APPROVED');
+    assert.equal(constants.normaliseActionStatus('NOACTION', 'SIGN'), 'UNOPENED');
+    assert.equal(constants.normaliseActionStatus('rejected', 'SIGN'), 'DECLINED');
+    assert.equal(constants.normaliseActionStatus('WEIRD', 'SIGN'), null);
+  });
+});
+
+describe('field mapping', () => {
+  const field = (type, page = 0) => ({ field_type: type, required: true, field_position: { page, x: 72.4, y: 100.6, width: 150, height: 40 } });
+
+  test('grouped format puts each type in its documented group', () => {
+    const grouped = constants.buildActionFields([field('SIGNATURE'), field('DATE'), field('CHECKBOX'), field('FULL_NAME')], { documentId: 'd1', actionId: 'a1', offset: 0 });
+    assert.deepEqual(Object.keys(grouped).sort(), ['check_boxes', 'date_fields', 'image_fields', 'text_fields']);
+    const sig = grouped.image_fields[0];
+    assert.equal(sig.field_type_name, 'Signature');
+    assert.equal(sig.document_id, 'd1');
+    assert.equal(sig.action_id, 'a1');
+    assert.equal(sig.page_no, 0);
+    assert.equal(sig.x_coord, 72);
+    assert.equal(sig.y_coord, 101);
+    assert.equal(sig.abs_width, 150);
+    assert.equal(sig.is_mandatory, true);
+    assert.equal(grouped.text_fields[0].name_format, 'FULL_NAME');
+  });
+
+  test('field names are unique across actions via the offset', () => {
+    const a = constants.buildActionFields([field('SIGNATURE')], { documentId: 'd', actionId: 'a1', offset: 0 });
+    const b = constants.buildActionFields([field('SIGNATURE')], { documentId: 'd', actionId: 'a2', offset: 1 });
+    assert.notEqual(a.image_fields[0].field_name, b.image_fields[0].field_name);
+  });
+});
+
+describe('validateReadyToSend', () => {
+  const doc = { original_file_path: 'x', page_meta: { pages: [{ width: 612, height: 792 }] } };
+  const signer = (id, action_type = 'SIGN', extra = {}) => ({ id, recipient_name: `S${id}`, action_type, verification_type: 'EMAIL', ...extra });
+  const sig = (signer_id, pos = {}) => ({ signer_id, field_type: 'SIGNATURE', field_position: { page: 0, x: 10, y: 10, width: 100, height: 30, ...pos } });
+
+  test('a complete draft passes', () => {
+    assert.deepEqual(validation.validateReadyToSend({ document: doc, signers: [signer(1)], fields: [sig(1)], settings: {} }), []);
+  });
+
+  test('every signer needs a signature field; viewers may not have fields', () => {
+    const problems = validation.validateReadyToSend({
+      document: doc,
+      signers: [signer(1), signer(2, 'VIEW')],
+      fields: [sig(2)],
+      settings: {},
+    });
+    const messages = problems.map((p) => p.message).join(' | ');
+    assert.match(messages, /S1 needs at least one Signature field/);
+    assert.match(messages, /S2 only views/);
+  });
+
+  test('fields must fit on an existing page', () => {
+    const problems = validation.validateReadyToSend({
+      document: doc,
+      signers: [signer(1)],
+      fields: [sig(1), sig(1, { page: 3 }), sig(1, { x: 600 })],
+      settings: {},
+    });
+    assert.equal(problems.length, 2);
+  });
+
+  test('OFFLINE verification without a code is rejected', () => {
+    const problems = validation.validateReadyToSend({ document: doc, signers: [signer(1, 'SIGN', { verification_type: 'OFFLINE' })], fields: [sig(1)], settings: {} });
+    assert.match(problems[0].message, /verification code/);
+  });
+
+  test('expiration must be in the future', () => {
+    const problems = validation.validateReadyToSend({ document: doc, signers: [signer(1)], fields: [sig(1)], settings: { expiration_date: '2000-01-01' } });
+    assert.match(problems[0].message, /after today/);
+  });
+
+  test('expirationDaysFromDate counts whole days', () => {
+    assert.equal(validation.expirationDaysFromDate('2026-12-31', new Date('2026-12-24T18:00:00Z')), 7);
+  });
+
+  test('signer payload schema rejects duplicates and all-viewer lists', () => {
+    const dup = validation.signersPayloadSchema.safeParse({
+      is_sequential: true,
+      signers: [
+        { recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1, action_type: 'SIGN' },
+        { recipient_name: 'B', recipient_email: 'A@x.com', signing_order: 2, action_type: 'SIGN' },
+      ],
+    });
+    assert.equal(dup.success, false);
+    const viewers = validation.signersPayloadSchema.safeParse({ signers: [{ recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1, action_type: 'VIEW' }] });
+    assert.equal(viewers.success, false);
+  });
+
+  test('SMS verification requires phone and country code', () => {
+    const r = validation.signerSchema.safeParse({ recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1, action_type: 'SIGN', verification_type: 'SMS' });
+    assert.equal(r.success, false);
+  });
+});
+
+describe('signing order normalisation', () => {
+  test('sequential orders are renumbered 1..n preserving intent', () => {
+    const out = docService.normaliseSigningOrder(
+      [
+        { recipient_name: 'C', signing_order: 5 },
+        { recipient_name: 'A', signing_order: 1 },
+        { recipient_name: 'B', signing_order: 3 },
+      ],
+      true,
+    );
+    assert.deepEqual(out.map((s) => [s.recipient_name, s.signing_order]), [['A', 1], ['B', 2], ['C', 3]]);
+  });
+
+  test('parallel signing puts everyone at order 1', () => {
+    const out = docService.normaliseSigningOrder([{ signing_order: 2 }, { signing_order: 7 }], false);
+    assert.deepEqual(out.map((s) => s.signing_order), [1, 1]);
+  });
+});
+
+describe('file type sniffing', () => {
+  test('detects PDF, DOCX and DOC by content', () => {
+    assert.equal(fileType.sniffFileType(Buffer.from('%PDF-1.7\n...')), 'pdf');
+    const docx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('....word/document.xml....')]);
+    assert.equal(fileType.sniffFileType(docx), 'docx');
+    const doc = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
+    assert.equal(fileType.sniffFileType(doc), 'doc');
+  });
+
+  test('rejects lookalikes', () => {
+    assert.equal(fileType.sniffFileType(Buffer.from('MZ\x90\x00 this is an exe')), null);
+    const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('not a word file')]);
+    assert.equal(fileType.sniffFileType(zip), null);
+  });
+
+  test('detects encrypted PDFs and sanitises names', () => {
+    assert.equal(fileType.isEncryptedPdf(Buffer.from('%PDF-1.4 trailer <</Encrypt 5 0 R>>')), true);
+    assert.equal(fileType.isEncryptedPdf(Buffer.from('%PDF-1.4 plain')), false);
+    assert.equal(fileType.sanitizeFileName('../../etc/pass"wd.pdf'), 'passwd.pdf');
+    assert.equal(fileType.sanitizeFileName('C:\\Users\\me\\contract.pdf'), 'contract.pdf');
+  });
+});
+
+describe('Zoho data centres', () => {
+  test('API and accounts hosts per data centre, including sandbox', () => {
+    assert.equal(zohoConfig.signApiBaseFor('com', 'production'), 'https://sign.zoho.com/api/v1');
+    assert.equal(zohoConfig.signApiBaseFor('in', 'sandbox'), 'https://signsandbox.zoho.in/api/v1');
+    assert.equal(zohoConfig.accountsUrlFor('eu'), 'https://accounts.zoho.eu');
+    assert.equal(zohoConfig.accountsUrlFor('ca'), 'https://accounts.zohocloud.ca');
+    assert.equal(zohoConfig.dataCenterFromAccountsUrl('https://accounts.zoho.com.au'), 'com.au');
+    assert.equal(zohoConfig.dataCenterFromAccountsUrl('https://accounts.evil.example'), null);
+  });
+});
+
+describe('permissions', () => {
+  const doc = { created_by: 1 };
+  test('senders reach only their own documents; viewers read everything but change nothing', () => {
+    assert.equal(permissions.canAccessDocument({ id: 1, role: 'sender' }, doc, 'send'), true);
+    assert.equal(permissions.canAccessDocument({ id: 2, role: 'sender' }, doc, 'read'), false);
+    assert.equal(permissions.canAccessDocument({ id: 2, role: 'viewer' }, doc, 'read'), true);
+    assert.equal(permissions.canAccessDocument({ id: 2, role: 'viewer' }, doc, 'write'), false);
+    assert.equal(permissions.canAccessDocument({ id: 9, role: 'admin' }, doc, 'delete'), true);
+    assert.equal(permissions.hasPermission({ role: 'sender' }, 'zoho:manage'), false);
+  });
+});

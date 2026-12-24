@@ -1,0 +1,37 @@
+# systemd unit for the document signing app.
+# Install: sudo cp deploy/zoho-esign.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now zoho-esign
+# Logs:    journalctl -u zoho-esign -f
+
+[Unit]
+Description=Document signing app (Zoho Sign)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zohosign
+Group=zohosign
+WorkingDirectory=/opt/zoho-esign/backend
+ExecStart=/usr/bin/node --env-file=/opt/zoho-esign/backend/.env server.js
+Restart=always
+RestartSec=5
+# server.js finishes in-flight requests on SIGTERM, then exits within 10 s.
+TimeoutStopSec=20
+
+# Hardening: the app may write only to its document storage.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/zoho-esign/backend/storage
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
