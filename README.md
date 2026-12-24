@@ -45,6 +45,8 @@ npm run user:create -- --email ann@example.com --name "Ann" --role sender
 
 Roles are `admin`, `sender` and `viewer`.
 
+To check the SMTP settings for owner notification emails, run `npm run email:test -- you@example.com` in `backend`.
+
 **Production build:** run `cd frontend && npm run build`. The backend serves `frontend/dist` itself, so set `APP_BASE_URL` and `FRONTEND_URL` to the same public URL.
 
 ## Zoho Sign setup

@@ -135,6 +135,8 @@ npm ci && npm run build           # the backend serves frontend/dist
 
 After you have signed in once, remove `SEED_ADMIN_PASSWORD` from `.env`.
 
+If you set up SMTP, check it with `npm run email:test -- you@yourcompany.com` (run in `backend`). On failure it says what to fix.
+
 ## 6. Start the app
 
 ```bash

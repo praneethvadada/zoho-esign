@@ -25,6 +25,19 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
+/** Send one test message and let errors through (used by `npm run email:test`). */
+export async function sendTestEmail(to) {
+  const t = getTransporter();
+  if (!t) throw new Error('SMTP_HOST is not set');
+  await t.verify();
+  return t.sendMail({
+    from: config.smtp.from,
+    to,
+    subject: 'Document Signing: test email',
+    text: 'SMTP is working. Notifications from Document Signing (sent, signed, completed, declined, expired) will arrive like this.',
+  });
+}
+
 /**
  * Send a plain notification email. Failures are logged, never thrown: an
  * email outage must not break signing workflows.
