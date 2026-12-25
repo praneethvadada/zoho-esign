@@ -1,5 +1,5 @@
 import { config } from '../../config/index.js';
-import { apiBaseUrl, isZohoClientConfigured, zohoSignConfig } from '../../config/zohoSign.config.js';
+import { AADHAAR_DATA_CENTER, apiBaseUrl, isZohoClientConfigured, zohoSignConfig } from '../../config/zohoSign.config.js';
 import { hasPermission } from '../../config/permissions.js';
 import * as Document from '../../models/Document.js';
 import * as DocumentSigner from '../../models/DocumentSigner.js';
@@ -86,6 +86,10 @@ export async function connectionStatus(req, res) {
     is_test_mode: zohoSignConfig.environment === 'sandbox',
     data_center: creds?.dataCenter ?? zohoSignConfig.dataCenter,
     connection_status: connection?.connection_status ?? (creds ? 'connected' : 'disconnected'),
+    aadhaar: {
+      available: (creds?.dataCenter ?? zohoSignConfig.dataCenter) === AADHAAR_DATA_CENTER,
+      required: zohoSignConfig.requireAadhaar,
+    },
   };
   if (isAdmin) {
     Object.assign(result, {

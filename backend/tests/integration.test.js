@@ -29,11 +29,11 @@ describe('Zoho Sign integration workflow', { skip: hasDb ? false : 'MySQL not re
   };
   const sendSettings = { email_subject: 'Please sign the agreement', email_message: 'Thanks!', email_reminders: true, reminder_period: 3 };
 
-  async function draftReadyToSend(user = 'sender', name = 'Agreement') {
+  async function draftReadyToSend(user = 'sender', name = 'Agreement', payload = signersPayload) {
     const up = await ctx.uploadPdf(user, { documentName: name });
     assert.equal(up.status, 201, JSON.stringify(up.body));
     const id = up.body.data[0].id;
-    const s = await ctx.api(user, 'PUT', `/api/documents/${id}/signers`, { json: signersPayload });
+    const s = await ctx.api(user, 'PUT', `/api/documents/${id}/signers`, { json: payload });
     assert.equal(s.status, 200, JSON.stringify(s.body));
     const [alice, bob] = s.body.data;
     const f = await ctx.api(user, 'PUT', `/api/documents/${id}/fields`, {
@@ -202,6 +202,35 @@ describe('Zoho Sign integration workflow', { skip: hasDb ? false : 'MySQL not re
     const types = notes.body.data.map((n) => n.type);
     assert.ok(types.includes('document_sent'));
     assert.ok(types.includes('signing_pending'));
+  });
+
+  test('Aadhaar eSign: only signers may require it, and Zoho receives allowed_cloud_provider_ids [25]', async () => {
+    const withMethods = (aliceMethod, bobMethod) => ({
+      ...signersPayload,
+      signers: signersPayload.signers.map((s, i) => ({ ...s, signing_method: [aliceMethod, bobMethod, 'STANDARD'][i] })),
+    });
+
+    const { body } = await ctx.uploadPdf('sender');
+    const bad = await ctx.api('sender', 'PUT', `/api/documents/${body.data[0].id}/signers`, { json: withMethods('AADHAAR', 'AADHAAR') });
+    assert.equal(bad.status, 422);
+    assert.ok(bad.body.error.details.some((d) => d.path === 'signers.1.signing_method'));
+
+    const { id, signers } = await draftReadyToSend('sender', 'Aadhaar agreement', withMethods('AADHAAR', 'STANDARD'));
+    assert.deepEqual(signers.map((s) => s.signing_method), ['AADHAAR', 'STANDARD', 'STANDARD']);
+
+    const res = await ctx.api('sender', 'POST', `/api/documents/${id}/send-for-signature`, { json: sendSettings });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const create = ctx.zoho.state.lastCall('POST', /^\/api\/v1\/requests$/);
+    const actions = JSON.parse(create.form.get('data')).requests.actions;
+    const byEmail = Object.fromEntries(actions.map((a) => [a.recipient_email, a]));
+    assert.deepEqual(byEmail['alice@example.com'].allowed_cloud_provider_ids, [25]);
+    assert.equal(byEmail['alice@example.com'].verification_type, 'EMAIL');
+    assert.equal('allowed_cloud_provider_ids' in byEmail['bob@example.com'], false);
+    assert.equal('allowed_cloud_provider_ids' in byEmail['carol@example.com'], false);
+
+    const activity = await ctx.api('sender', 'GET', `/api/documents/${id}/activity`);
+    const sent = activity.body.data.find((a) => a.activity_type === 'sent');
+    assert.match(sent.description, /Aadhaar eSign required for: Alice Signer/);
   });
 
   test('a sent document cannot be sent again, edited, or deleted', async () => {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, fieldErrors } from '../api/client.js';
 import { Alert, Spinner, WizardSteps } from '../components/ui.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { signerColor } from '../lib/fields.js';
 import { useDocument } from '../lib/useDocument.js';
@@ -17,6 +18,7 @@ const blankSigner = (order) => ({
   signing_order: order,
   action_type: 'SIGN',
   verification_type: 'EMAIL',
+  signing_method: 'STANDARD',
   verification_code: '',
   has_verification_code: false,
   private_notes: '',
@@ -26,6 +28,11 @@ export function Signatories() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
+  const { zoho } = useAuth();
+  const aadhaarRequired = Boolean(zoho?.aadhaar?.required);
+  const aadhaarAvailable = Boolean(zoho?.aadhaar?.available);
+  // When Aadhaar is mandatory the server stores AADHAAR for every signer whatever is sent.
+  const methodOf = (s) => (aadhaarRequired ? 'AADHAAR' : s.signing_method);
   const { document, error, loading } = useDocument(id);
   const [signers, setSigners] = useState([]);
   const [isSequential, setIsSequential] = useState(true);
@@ -90,6 +97,7 @@ export function Signatories() {
         signing_order: i + 1,
         action_type: s.action_type,
         verification_type: s.verification_type,
+        signing_method: s.action_type === 'SIGN' ? methodOf(s) : 'STANDARD',
         verification_code: s.verification_code,
         private_notes: s.private_notes,
       })),
@@ -200,6 +208,31 @@ export function Signatories() {
                   <option value="NONE">No extra verification</option>
                 </select>
               </label>
+              {s.action_type === 'SIGN' && (
+                <label className={`field ${err(i, 'signing_method') ? 'field-error' : ''}`}>
+                  <span className="field-label">Signing method</span>
+                  <select
+                    value={methodOf(s)}
+                    disabled={aadhaarRequired}
+                    onChange={(e) => update(s.key, { signing_method: e.target.value })}
+                  >
+                    <option value="STANDARD" disabled={aadhaarRequired}>
+                      Electronic signature
+                    </option>
+                    <option value="AADHAAR" disabled={!aadhaarAvailable && s.signing_method !== 'AADHAAR'}>
+                      Aadhaar eSign (OTP to Aadhaar-linked mobile)
+                    </option>
+                  </select>
+                  <span className="hint">
+                    {aadhaarRequired
+                      ? 'Aadhaar eSign is required for every signer.'
+                      : aadhaarAvailable
+                        ? 'Aadhaar eSign uses 2 Zoho Sign credits per signature.'
+                        : 'Aadhaar eSign needs a Zoho Sign account in the India data centre.'}
+                  </span>
+                  {err(i, 'signing_method') && <span className="field-message">{err(i, 'signing_method')}</span>}
+                </label>
+              )}
               {s.verification_type === 'OFFLINE' && (
                 <label className={`field ${err(i, 'verification_code') ? 'field-error' : ''}`}>
                   <span className="field-label">Verification code {s.has_verification_code ? '(leave blank to keep current)' : '*'}</span>

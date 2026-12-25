@@ -5,7 +5,7 @@ import { Alert, ConfirmDialog, Spinner, WizardSteps } from '../components/ui.jsx
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { FIELD_TYPE_BY_KEY } from '../lib/fields.js';
-import { ACTION_TYPE_LABELS, VERIFICATION_LABELS, formatBytes, todayPlus } from '../lib/format.js';
+import { ACTION_TYPE_LABELS, SIGNING_METHOD_LABELS, VERIFICATION_LABELS, formatBytes, todayPlus } from '../lib/format.js';
 import { useDocument } from '../lib/useDocument.js';
 
 export function ReviewSend() {
@@ -138,6 +138,7 @@ export function ReviewSend() {
                   <strong>{s.recipient_name}</strong> <span className="muted">&lt;{s.recipient_email}&gt;</span>
                   <div className="muted small">
                     {ACTION_TYPE_LABELS[s.action_type]} · Verification: {VERIFICATION_LABELS[s.verification_type]}
+                    {s.action_type === 'SIGN' && s.signing_method === 'AADHAAR' ? ` · ${SIGNING_METHOD_LABELS.AADHAAR}` : ''}
                     {s.designation ? ` · ${s.designation}` : ''}
                   </div>
                   {s.action_type !== 'VIEW' && (

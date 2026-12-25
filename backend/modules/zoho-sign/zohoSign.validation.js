@@ -2,7 +2,8 @@
  * Request schemas and "ready to send" checks for the signing workflow.
  */
 import { z } from 'zod';
-import { ACTION_TYPES, VERIFICATION_TYPES } from '../../models/DocumentSigner.js';
+import { AADHAAR_DATA_CENTER, DATA_CENTERS } from '../../config/zohoSign.config.js';
+import { ACTION_TYPES, SIGNING_METHODS, VERIFICATION_TYPES } from '../../models/DocumentSigner.js';
 import { FIELD_TYPES } from '../../models/DocumentSignatureField.js';
 
 export const MAX_SIGNERS = 25;
@@ -33,6 +34,7 @@ export const signerSchema = z
     signing_order: z.coerce.number().int().min(1).max(MAX_SIGNERS),
     action_type: z.enum(ACTION_TYPES),
     verification_type: z.enum(VERIFICATION_TYPES).default('EMAIL'),
+    signing_method: z.enum(SIGNING_METHODS).default('STANDARD'),
     /** Plain text in the request; encrypted before it is stored. Omit to keep the stored code. */
     verification_code: z.string().trim().min(4).max(32).optional().or(z.literal('').transform(() => undefined)),
     private_notes: trimmed(1000).optional(),
@@ -40,6 +42,9 @@ export const signerSchema = z
   .superRefine((s, ctx) => {
     if (s.verification_type === 'SMS' && (!s.recipient_phone || !s.recipient_country_code)) {
       ctx.addIssue({ code: 'custom', path: ['recipient_phone'], message: 'SMS verification needs a mobile number and country code' });
+    }
+    if (s.signing_method === 'AADHAAR' && s.action_type !== 'SIGN') {
+      ctx.addIssue({ code: 'custom', path: ['signing_method'], message: 'Aadhaar eSign applies only to recipients who sign' });
     }
   });
 
@@ -117,9 +122,18 @@ export function expirationDaysFromDate(isoDate, now = new Date()) {
 /**
  * Check that a draft can be sent. Returns a list of human-readable problems
  * (empty when ready).
+ * @param {string} [dataCenter] data centre of the connected Zoho account
+ * @param {boolean} [requireAadhaar] every SIGN recipient must use Aadhaar eSign
  */
-export function validateReadyToSend({ document, signers, fields, settings }) {
+export function validateReadyToSend({ document, signers, fields, settings, dataCenter, requireAadhaar = false }) {
   const problems = [];
+  const aadhaarSigners = signers.filter((s) => s.action_type === 'SIGN' && s.signing_method === 'AADHAAR');
+  if (aadhaarSigners.length && dataCenter && dataCenter !== AADHAAR_DATA_CENTER) {
+    problems.push({
+      path: 'signers',
+      message: `Aadhaar eSign needs a Zoho Sign account in the India data centre, but this app is connected to ${DATA_CENTERS[dataCenter]?.label ?? dataCenter}`,
+    });
+  }
   if (!document.original_file_path) problems.push({ path: 'document', message: 'The document file is missing' });
   if (!signers.length) problems.push({ path: 'signers', message: 'Add at least one recipient' });
   if (!signers.some((s) => s.action_type !== 'VIEW')) {
@@ -142,6 +156,9 @@ export function validateReadyToSend({ document, signers, fields, settings }) {
     }
     if (signer.verification_type === 'SMS' && (!signer.recipient_phone || !signer.recipient_country_code)) {
       problems.push({ path: `signers.${signer.id}`, message: `${signer.recipient_name}: SMS verification needs a mobile number` });
+    }
+    if (requireAadhaar && signer.action_type === 'SIGN' && signer.signing_method !== 'AADHAAR') {
+      problems.push({ path: `signers.${signer.id}`, message: `${signer.recipient_name}: Aadhaar eSign is required for every signer` });
     }
     const own = fields.filter((f) => Number(f.signer_id) === Number(signer.id));
     if (signer.action_type === 'VIEW' && own.length) {

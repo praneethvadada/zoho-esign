@@ -5,7 +5,7 @@
  * Reference: https://www.zoho.com/sign/api/document-managment.html
  */
 import { zohoRequest } from './zohoSign.client.js';
-import { VERIFICATION_TO_ZOHO, buildActionFields } from './zohoSign.constants.js';
+import { SIGNING_METHOD_TO_ZOHO, VERIFICATION_TO_ZOHO, buildActionFields } from './zohoSign.constants.js';
 import { decrypt } from '../../services/crypto.service.js';
 import { ZohoApiError } from '../../utils/errors.js';
 
@@ -26,6 +26,7 @@ export function buildActions(signers, { isSequential }) {
       // Zoho ignores order for parallel requests; send it anyway for clarity.
       signing_order: isSequential ? s.signing_order : index + 1,
       ...VERIFICATION_TO_ZOHO[s.verification_type],
+      ...(s.action_type === 'SIGN' ? SIGNING_METHOD_TO_ZOHO[s.signing_method ?? 'STANDARD'] : {}),
     };
     if (s.verification_type === 'OFFLINE' && s.verification_code_encrypted) {
       action.verification_code = decrypt(s.verification_code_encrypted);

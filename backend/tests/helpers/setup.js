@@ -67,6 +67,8 @@ export async function setupIntegration({ dbName }) {
     ZOHO_SIGN_ACCOUNTS_URL: zoho.url,
     ZOHO_SIGN_API_BASE_URL: `${zoho.url}/api/v1`,
     ZOHO_SIGN_ENVIRONMENT: 'sandbox',
+    // India, so Aadhaar eSign can be exercised (hosts are overridden above, so nothing leaves the machine).
+    ZOHO_SIGN_DATA_CENTER: 'in',
     ZOHO_SIGN_WEBHOOK_SECRET: WEBHOOK_SECRET,
     ZOHO_SIGN_WEBHOOK_SYNC_DEBOUNCE_MS: '10',
     ZOHO_SIGN_RETRY_BASE_DELAY_MS: '5',

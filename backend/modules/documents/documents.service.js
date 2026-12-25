@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { zohoSignConfig } from '../../config/zohoSign.config.js';
 import { withTransaction } from '../../db/pool.js';
 import * as Document from '../../models/Document.js';
 import * as DocumentActivity from '../../models/DocumentActivity.js';
@@ -107,6 +108,8 @@ export async function replaceSigners({ document, payload, user, ip }) {
   }
   const ordered = normaliseSigningOrder(payload.signers, payload.is_sequential).map((s) => ({
     ...s,
+    // Aadhaar-only deployments: every signer uses Aadhaar eSign whatever the client sent.
+    signing_method: s.action_type === 'SIGN' && zohoSignConfig.requireAadhaar ? 'AADHAAR' : s.signing_method,
     verification_code_encrypted: s.verification_type === 'OFFLINE' && s.verification_code ? encrypt(s.verification_code) : null,
   }));
   await withTransaction(async (conn) => {
@@ -116,7 +119,9 @@ export async function replaceSigners({ document, payload, user, ip }) {
       {
         documentId: document.id,
         type: 'signers_updated',
-        description: `Recipients updated: ${ordered.map((s) => `${s.recipient_name} (${s.action_type})`).join(', ')}`,
+        description: `Recipients updated: ${ordered
+          .map((s) => `${s.recipient_name} (${s.action_type}${s.action_type === 'SIGN' && s.signing_method === 'AADHAAR' ? ', Aadhaar eSign' : ''})`)
+          .join(', ')}`,
         actor: { id: user.id },
         ip,
         metadata: { is_sequential: payload.is_sequential, count: ordered.length },

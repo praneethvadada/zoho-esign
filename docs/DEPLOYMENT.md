@@ -102,6 +102,7 @@ ZOHO_SIGN_CLIENT_ID=<from the Zoho API console>
 ZOHO_SIGN_CLIENT_SECRET=<from the Zoho API console>
 ZOHO_SIGN_REDIRECT_URI=https://sign.example.com/api/zoho-sign/callback
 ZOHO_SIGN_DATA_CENTER=com            # in, eu, com.au … where your Zoho account lives
+# ZOHO_SIGN_REQUIRE_AADHAAR=true     # every signer must use Aadhaar eSign (needs DATA_CENTER=in)
 ZOHO_SIGN_ENVIRONMENT=sandbox        # switch to production after the sandbox checklist passes
 ZOHO_SIGN_WEBHOOK_SECRET=<generated>
 

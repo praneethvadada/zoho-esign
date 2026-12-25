@@ -27,6 +27,12 @@ export const DATA_CENTERS = Object.freeze({
 
 export const ENVIRONMENTS = Object.freeze(['sandbox', 'production']);
 
+/**
+ * Zoho offers Aadhaar eSign only to accounts in the India data centre
+ * (https://help.zoho.com/portal/en/kb/zoho-sign/general/articles/aadhaar-esign).
+ */
+export const AADHAAR_DATA_CENTER = 'in';
+
 function int(value, fallback) {
   const n = Number.parseInt(value ?? '', 10);
   return Number.isFinite(n) ? n : fallback;
@@ -104,6 +110,8 @@ export const zohoSignConfig = Object.freeze({
   /** "grouped" (reference docs) or "flat" (some code samples). See docs/IMPLEMENTATION_PLAN.md. */
   fieldsFormat: (env.ZOHO_SIGN_FIELDS_FORMAT || 'grouped').toLowerCase(),
   remindCooldownMinutes: int(env.ZOHO_SIGN_REMIND_COOLDOWN_MINUTES, 60),
+  /** Every "Needs to sign" recipient must use Aadhaar eSign (India data centre only). */
+  requireAadhaar: bool(env.ZOHO_SIGN_REQUIRE_AADHAAR, false),
   maxFileFetchAttempts: int(env.ZOHO_SIGN_MAX_FILE_FETCH_ATTEMPTS, 10),
 });
 
@@ -135,6 +143,9 @@ export function validateZohoSignConfig() {
   }
   if (!['grouped', 'flat'].includes(zohoSignConfig.fieldsFormat)) {
     problems.push('ZOHO_SIGN_FIELDS_FORMAT must be "grouped" or "flat"');
+  }
+  if (zohoSignConfig.requireAadhaar && zohoSignConfig.dataCenter !== AADHAAR_DATA_CENTER) {
+    problems.push(`ZOHO_SIGN_REQUIRE_AADHAAR needs ZOHO_SIGN_DATA_CENTER=${AADHAAR_DATA_CENTER}: Zoho offers Aadhaar eSign only in the India data centre`);
   }
   return problems;
 }

@@ -35,6 +35,19 @@ export const VERIFICATION_TO_ZOHO = Object.freeze({
 });
 
 /**
+ * Digital signature providers a signer may use, sent as "allowed_cloud_provider_ids"
+ * on the action. API IDs from
+ * https://www.zoho.com/sign/api/how-tos/sign-documents-with-digital-signature-providers.html
+ * (Zoho Sign = 10, Aadhaar eSign = 25, India only). A single ID enforces that provider.
+ * STANDARD sends nothing, which keeps Zoho's default behaviour.
+ */
+export const AADHAAR_PROVIDER_ID = 25;
+export const SIGNING_METHOD_TO_ZOHO = Object.freeze({
+  STANDARD: {},
+  AADHAAR: { allowed_cloud_provider_ids: [AADHAAR_PROVIDER_ID] },
+});
+
+/**
  * Zoho page numbers are zero-based in every documented example
  * ("page_no": 0 for the first page). Our field_position.page is also 0-based.
  */
@@ -177,7 +190,7 @@ export function trimRequestResponse(requests) {
     ]),
     document_ids: (requests.document_ids ?? []).map((d) => pick(d, ['document_id', 'document_name', 'total_pages'])),
     actions: (requests.actions ?? []).map((a) =>
-      pick(a, ['action_id', 'action_type', 'recipient_name', 'recipient_email', 'signing_order', 'action_status', 'verification_type']),
+      pick(a, ['action_id', 'action_type', 'recipient_name', 'recipient_email', 'signing_order', 'action_status', 'verification_type', 'allowed_cloud_provider_ids']),
     ),
   };
 }

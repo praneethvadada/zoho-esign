@@ -13,6 +13,7 @@ import { conflict, tooManyRequests, unprocessable, ZohoApiError } from '../../ut
 import { logger } from '../../utils/logger.js';
 import { NOTIFICATION_TYPES, notifyOwner } from '../notifications/notification.service.js';
 import { trimRequestResponse } from './zohoSign.constants.js';
+import * as ZohoAuth from './zohoSign.auth.js';
 import * as ZohoSign from './zohoSign.service.js';
 import { pendingNotification, syncDocument } from './zohoSign.sync.js';
 import { expirationDaysFromDate, validateReadyToSend } from './zohoSign.validation.js';
@@ -48,7 +49,15 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
     throw conflict(`This document is ${document.document_status.replace(/_/g, ' ')} and cannot be sent again`);
   }
   const isSequential = settings.is_sequential ?? Boolean(document.is_sequential);
-  const problems = validateReadyToSend({ document, signers, fields, settings });
+  const creds = await ZohoAuth.resolveCredentials().catch(() => null);
+  const problems = validateReadyToSend({
+    document,
+    signers,
+    fields,
+    settings,
+    dataCenter: creds?.dataCenter ?? zohoSignConfig.dataCenter,
+    requireAadhaar: zohoSignConfig.requireAadhaar,
+  });
   if (problems.length) throw unprocessable('The document is not ready to send', problems);
 
   // The file must be exactly what was uploaded.
@@ -58,6 +67,7 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
   }
 
   const expirationDays = expirationDaysFromDate(settings.expiration_date);
+  const aadhaarNames = signers.filter((s) => s.action_type === 'SIGN' && s.signing_method === 'AADHAAR').map((s) => s.recipient_name);
   // Atomic transition guards against double clicks and concurrent sends.
   const locked = await Document.update(
     documentId,
@@ -138,10 +148,12 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
         {
           documentId,
           type: 'sent',
-          description: `Sent for signature to ${signers.length} recipient(s) via Zoho Sign (${zohoSignConfig.environment})`,
+          description:
+            `Sent for signature to ${signers.length} recipient(s) via Zoho Sign (${zohoSignConfig.environment})` +
+            (aadhaarNames.length ? `. Aadhaar eSign required for: ${aadhaarNames.join(', ')}` : ''),
           actor: { id: user.id },
           ip,
-          metadata: { zoho_request_id: requestId, environment: zohoSignConfig.environment, is_sequential: isSequential },
+          metadata: { zoho_request_id: requestId, environment: zohoSignConfig.environment, is_sequential: isSequential, aadhaar_signers: aadhaarNames.length },
         },
         conn,
       );

@@ -5,7 +5,7 @@ import { ActivityTimeline } from '../components/ActivityTimeline.jsx';
 import { PdfViewer } from '../components/PdfPage.jsx';
 import { Alert, ConfirmDialog, EnvironmentBadge, SignerStatusBadge, Spinner, StatusBadge } from '../components/ui.jsx';
 import { useToast } from '../context/ToastContext.jsx';
-import { ACTION_TYPE_LABELS, VERIFICATION_LABELS, formatBytes, formatDate, timeAgo } from '../lib/format.js';
+import { ACTION_TYPE_LABELS, SIGNING_METHOD_LABELS, VERIFICATION_LABELS, formatBytes, formatDate, timeAgo } from '../lib/format.js';
 import { loadPdf } from '../lib/pdf.js';
 import { useDocument } from '../lib/useDocument.js';
 
@@ -276,7 +276,10 @@ export function DocumentDetails() {
                         {s.designation ? ` · ${s.designation}` : ''}
                       </div>
                     </td>
-                    <td>{ACTION_TYPE_LABELS[s.action_type]}</td>
+                    <td>
+                      {ACTION_TYPE_LABELS[s.action_type]}
+                      {s.action_type === 'SIGN' && s.signing_method === 'AADHAAR' && <div className="cell-sub">{SIGNING_METHOD_LABELS.AADHAAR}</div>}
+                    </td>
                     <td>{VERIFICATION_LABELS[s.verification_type]}</td>
                     <td>
                       <SignerStatusBadge status={s.action_status} actionType={s.action_type} />

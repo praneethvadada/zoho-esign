@@ -6,7 +6,7 @@ process.env.NODE_ENV = 'test';
 process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
 process.env.ZOHO_SIGN_WEBHOOK_SECRET = 'unit-secret';
 
-let cryptoSvc, webhook, constants, validation, fileType, docService, zohoConfig, permissions;
+let cryptoSvc, webhook, constants, validation, fileType, docService, zohoConfig, permissions, zohoService;
 
 before(async () => {
   cryptoSvc = await import('../services/crypto.service.js');
@@ -17,6 +17,7 @@ before(async () => {
   docService = await import('../modules/documents/documents.service.js');
   zohoConfig = await import('../config/zohoSign.config.js');
   permissions = await import('../config/permissions.js');
+  zohoService = await import('../modules/zoho-sign/zohoSign.service.js');
 });
 
 describe('crypto.service', () => {
@@ -218,6 +219,58 @@ describe('validateReadyToSend', () => {
   test('SMS verification requires phone and country code', () => {
     const r = validation.signerSchema.safeParse({ recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1, action_type: 'SIGN', verification_type: 'SMS' });
     assert.equal(r.success, false);
+  });
+});
+
+describe('Aadhaar eSign', () => {
+  const doc = { original_file_path: 'x', page_meta: { pages: [{ width: 612, height: 792 }] } };
+  const sig = (signer_id) => ({ signer_id, field_type: 'SIGNATURE', field_position: { page: 0, x: 10, y: 10, width: 100, height: 30 } });
+  const row = (id, action_type, signing_method) => ({
+    id,
+    recipient_name: `S${id}`,
+    recipient_email: `s${id}@x.com`,
+    signing_order: id,
+    action_type,
+    verification_type: 'EMAIL',
+    signing_method,
+  });
+
+  test('an Aadhaar signer is sent with allowed_cloud_provider_ids [25]; others get no provider key', () => {
+    const actions = zohoService.buildActions(
+      [row(1, 'SIGN', 'AADHAAR'), row(2, 'SIGN', 'STANDARD'), row(3, 'APPROVER', 'AADHAAR'), row(4, 'VIEW', 'STANDARD')],
+      { isSequential: true },
+    );
+    assert.deepEqual(actions[0].allowed_cloud_provider_ids, [25]);
+    assert.equal(actions[0].verification_type, 'EMAIL');
+    for (const a of actions.slice(1)) assert.equal('allowed_cloud_provider_ids' in a, false);
+  });
+
+  test('the schema defaults to STANDARD and allows Aadhaar only for signers', () => {
+    const base = { recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1 };
+    assert.equal(validation.signerSchema.parse({ ...base, action_type: 'SIGN' }).signing_method, 'STANDARD');
+    assert.equal(validation.signerSchema.safeParse({ ...base, action_type: 'SIGN', signing_method: 'AADHAAR' }).success, true);
+    const approver = validation.signerSchema.safeParse({ ...base, action_type: 'APPROVER', signing_method: 'AADHAAR' });
+    assert.equal(approver.success, false);
+    assert.match(approver.error.issues[0].message, /only to recipients who sign/);
+  });
+
+  test('sending with an Aadhaar signer needs the India data centre', () => {
+    const input = { document: doc, signers: [row(1, 'SIGN', 'AADHAAR')], fields: [sig(1)], settings: {} };
+    assert.deepEqual(validation.validateReadyToSend({ ...input, dataCenter: 'in' }), []);
+    const problems = validation.validateReadyToSend({ ...input, dataCenter: 'com' });
+    assert.match(problems[0].message, /India data centre.*United States/);
+  });
+
+  test('when Aadhaar is required, every signer (not approvers or viewers) must use it', () => {
+    const problems = validation.validateReadyToSend({
+      document: doc,
+      signers: [row(1, 'SIGN', 'AADHAAR'), row(2, 'SIGN', 'STANDARD'), row(3, 'APPROVER', 'STANDARD'), row(4, 'VIEW', 'STANDARD')],
+      fields: [sig(1), sig(2), { ...sig(3), field_type: 'INITIALS' }],
+      settings: {},
+      dataCenter: 'in',
+      requireAadhaar: true,
+    });
+    assert.deepEqual(problems.map((p) => p.message), ['S2: Aadhaar eSign is required for every signer']);
   });
 });
 

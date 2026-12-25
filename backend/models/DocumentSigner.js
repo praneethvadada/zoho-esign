@@ -2,6 +2,8 @@ import { getPool, query } from '../db/pool.js';
 
 export const ACTION_TYPES = Object.freeze(['SIGN', 'VIEW', 'APPROVER']);
 export const VERIFICATION_TYPES = Object.freeze(['NONE', 'EMAIL', 'SMS', 'OFFLINE']);
+/** STANDARD: Zoho electronic signature. AADHAAR: Aadhaar eSign is required (SIGN recipients only). */
+export const SIGNING_METHODS = Object.freeze(['STANDARD', 'AADHAAR']);
 
 export async function listByDocument(documentId, db = getPool()) {
   return query(
@@ -52,13 +54,14 @@ export async function replaceAll(documentId, signers, conn) {
       s.signing_order,
       s.action_type,
       s.verification_type,
+      s.signing_method ?? 'STANDARD',
       s.verification_code_encrypted ?? null,
       s.private_notes || null,
     ];
     if (s.id && keepIds.has(Number(s.id))) {
       await conn.query(
         `UPDATE document_signers SET recipient_name = ?, recipient_email = ?, recipient_phone = ?, recipient_country_code = ?,
-                designation = ?, signing_order = ?, action_type = ?, verification_type = ?,
+                designation = ?, signing_order = ?, action_type = ?, verification_type = ?, signing_method = ?,
                 verification_code_encrypted = COALESCE(?, verification_code_encrypted), private_notes = ?
           WHERE id = ? AND document_id = ?`,
         [...values, s.id, documentId],
@@ -68,8 +71,8 @@ export async function replaceAll(documentId, signers, conn) {
       const [res] = await conn.query(
         `INSERT INTO document_signers
           (recipient_name, recipient_email, recipient_phone, recipient_country_code, designation, signing_order,
-           action_type, verification_type, verification_code_encrypted, private_notes, document_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           action_type, verification_type, signing_method, verification_code_encrypted, private_notes, document_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [...values, documentId],
       );
       ids.push(Number(res.insertId));

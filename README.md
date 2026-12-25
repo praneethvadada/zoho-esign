@@ -65,6 +65,7 @@ To check the SMTP settings for owner notification emails, run `npm run email:tes
    - Select the document and recipient events.
    - Enable the **HMAC signature** and set the same secret in `ZOHO_SIGN_WEBHOOK_SECRET`.
    - Without webhooks, the scheduler still syncs in-flight documents every `ZOHO_SIGN_SYNC_INTERVAL_SECONDS` (default 300).
+6. **Aadhaar eSign (optional, India only).** On the Recipients page each signer can be set to *Aadhaar eSign*. The signer then signs with an OTP sent to their Aadhaar-linked mobile, through Zoho's eMudhra integration. This needs a paid Zoho Sign account in the India data centre (`ZOHO_SIGN_DATA_CENTER=in`), and an admin must turn on Aadhaar eSign in Zoho Sign > Settings > Integrations. Each Aadhaar signature costs 2 credits. Set `ZOHO_SIGN_REQUIRE_AADHAAR=true` to make it mandatory for every signer.
 
 ## How it works
 

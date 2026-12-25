@@ -21,6 +21,7 @@ export const SIGNER_STATUS_META = {
 
 export const ACTION_TYPE_LABELS = { SIGN: 'Signer', APPROVER: 'Approver', VIEW: 'Viewer (copy only)' };
 export const VERIFICATION_LABELS = { NONE: 'None', EMAIL: 'Email code', SMS: 'SMS code', OFFLINE: 'Offline code' };
+export const SIGNING_METHOD_LABELS = { STANDARD: 'Electronic signature', AADHAAR: 'Aadhaar eSign' };
 
 export function formatDate(value, { withTime = true } = {}) {
   if (!value) return '—';

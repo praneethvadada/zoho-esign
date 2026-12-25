@@ -104,6 +104,7 @@ curl -b jar $H -F files=@contract.pdf -F document_name='Service agreement' -F ca
 |---|---|
 | `action_type` | `SIGN`, `APPROVER` or `VIEW`. At least one recipient must sign or approve. |
 | `verification_type` | `EMAIL`, `SMS` (needs a phone and country code), `OFFLINE` (needs `verification_code`, 4–32 chars, stored encrypted and never returned), or `NONE`. |
+| `signing_method` | `STANDARD` (default) or `AADHAAR`, which makes the signer use Aadhaar eSign. Only for `action_type: "SIGN"`. It is sent to Zoho as `allowed_cloud_provider_ids: [25]`. Sending is refused unless the connected Zoho account is in the India data centre. With `ZOHO_SIGN_REQUIRE_AADHAAR=true`, every signer is stored as `AADHAAR` whatever is sent. |
 | `signing_order` | Renumbered 1..n for sequential signing. Every recipient gets 1 for parallel. |
 | `id` | Send an existing signer's `id` to update it and keep its fields. Signers that are left out are deleted along with their fields. |
 
