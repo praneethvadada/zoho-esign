@@ -52,6 +52,19 @@ describe('webhook signature verification', () => {
     assert.deepEqual(webhook.verifyWebhookSignature({ rawBody: body, signature }), { ok: true });
   });
 
+  test("reproduces Zoho's published HMAC example", () => {
+    // Worked example from Zoho's "Securing Zoho Sign Webhooks with HMAC authentication" help page,
+    // payload copied literally (including its doubled opening brace).
+    const zohoPayload = '{{"requests":{"request_name":"Test Name"},"notifications":{"operation_type":"RequestSigningSuccess"}}';
+    const zohoSecret = 'thisisthesamplekeyfortestingpurposes';
+    const zohoSignature = 'drbSrM4H816RYKpZiRBLddUa0yHaTrwjtY04sIZFZus=';
+    assert.equal(webhook.computeSignature(zohoPayload, zohoSecret), zohoSignature);
+    assert.deepEqual(
+      webhook.verifyWebhookSignature({ rawBody: Buffer.from(zohoPayload), signature: zohoSignature, secret: zohoSecret }),
+      { ok: true },
+    );
+  });
+
   test('rejects a wrong, missing or hex-encoded signature', () => {
     const hex = crypto.createHmac('sha256', 'unit-secret').update(body).digest('hex');
     assert.equal(webhook.verifyWebhookSignature({ rawBody: body, signature: hex }).ok, false);

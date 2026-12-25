@@ -74,7 +74,7 @@ The mock proves our side of the contract. These checks prove Zoho's side, and **
 | 9 | Declined | Decline as a recipient with a reason | Status Declined. The reason appears on the recipient and in the notification. |
 | 10 | Expired | Send with tomorrow's expiry and let it lapse, or extend in Zoho | Status Expired via webhook, or via the scheduler within `ZOHO_SIGN_SYNC_INTERVAL_SECONDS`. |
 | 11 | Status sync without webhooks | Disable the webhook in Zoho, then sign | Status still updates within the sync interval. |
-| 12 | **Webhook signature** ⚠ | Watch the server log during scenario 4 | No "Rejected Zoho webhook" entries. If `bad_signature` appears, compare with the verification snippet Zoho shows on the webhook configuration screen. |
+| 12 | Webhook signature | Watch the server log during scenario 4 | No "Rejected Zoho webhook" entries. The algorithm already reproduces the worked example on Zoho's HMAC help page (unit test). Keep **Enable timestamp** off in Zoho: Zoho doesn't document how the timestamp enters the signature. |
 | 13 | Recall and remind | Recall an in-progress document. Remind on another | Recall: recipients' links stop working. Remind: recipients get an email. |
 | 14 | Verification methods | One signer each with Email, SMS and Offline verification | Zoho asks for the corresponding code. |
 | 15 | API failure | Temporarily set a wrong `ZOHO_SIGN_API_BASE_URL` and send | Document becomes `failed` with a clear error. After fixing it, a resend works. |
