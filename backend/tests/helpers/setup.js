@@ -41,7 +41,7 @@ function dbSettings() {
   };
 }
 
-export async function setupIntegration({ dbName }) {
+export async function setupIntegration({ dbName, env = {} }) {
   const zoho = await startMockZoho();
   const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'zoho-esign-test-'));
   const db = dbSettings();
@@ -75,6 +75,7 @@ export async function setupIntegration({ dbName }) {
     ZOHO_SIGN_SYNC_ENABLED: 'false',
     ZOHO_SIGN_MANUAL_REFRESH_MIN_SECONDS: '0',
     ZOHO_SIGN_REMIND_COOLDOWN_MINUTES: '60',
+    ...env,
   });
 
   // Fresh database for this test file.

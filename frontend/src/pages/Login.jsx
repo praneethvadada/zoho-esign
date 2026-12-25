@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { api } from '../api/client.js';
 import { Spinner } from '../components/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -10,6 +11,17 @@ export function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [appName, setAppName] = useState(null);
+
+  useEffect(() => {
+    api
+      .get('/auth/app')
+      .then((r) => {
+        setAppName(r.data.app_name);
+        document.title = r.data.app_name;
+      })
+      .catch(() => {});
+  }, []);
 
   if (user) return <Navigate to={location.state?.from || '/'} replace />;
 
@@ -34,8 +46,8 @@ export function Login() {
             <rect width="32" height="32" rx="8" fill="var(--accent)" />
             <path d="M9 21c3-1 4-9 7-9s1 7 4 7 2-3 3-3" stroke="white" strokeWidth="2.2" fill="none" strokeLinecap="round" />
           </svg>
-          <h1>Document Signing</h1>
-          <p className="muted">Sign in to send and track documents.</p>
+          <h1>{appName || 'Document Signing'}</h1>
+          <p className="muted">Log in to sign, send and track documents.</p>
         </div>
         {error && (
           <div className="alert alert-danger" role="alert">

@@ -6,6 +6,7 @@ import * as DocumentSigner from '../../models/DocumentSigner.js';
 import * as WebhookEvent from '../../models/WebhookEvent.js';
 import * as ZohoSignConnection from '../../models/ZohoSignConnection.js';
 import { randomToken, safeEqual } from '../../services/crypto.service.js';
+import { isEmailConfigured } from '../../services/email.service.js';
 import { ZohoAuthError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { publicSigner } from '../documents/documents.service.js';
@@ -89,7 +90,10 @@ export async function connectionStatus(req, res) {
     aadhaar: {
       available: (creds?.dataCenter ?? zohoSignConfig.dataCenter) === AADHAAR_DATA_CENTER,
       required: zohoSignConfig.requireAadhaar,
+      default: zohoSignConfig.requireAadhaar || zohoSignConfig.aadhaarDefault,
     },
+    embedded_signing: zohoSignConfig.embeddedSigning,
+    email_configured: isEmailConfigured(),
   };
   if (isAdmin) {
     Object.assign(result, {

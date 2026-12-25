@@ -1749,3 +1749,221 @@ input[type='checkbox'] {
     display: none;
   }
 }
+
+
+/* ==========================================================================
+   Public signing pages (signers, no account)
+   ========================================================================== */
+.public-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.public-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.public-brand {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text);
+}
+.public-secure {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.public-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 3rem 1rem 2rem;
+}
+.public-card {
+  width: 100%;
+  max-width: 560px;
+  padding: 2rem;
+}
+.public-foot {
+  margin-top: 1.25rem;
+  text-align: center;
+}
+.public-greeting {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+}
+.public-ready h1,
+.public-message h1 {
+  font-size: 1.35rem;
+  line-height: 1.35;
+  margin: 0 0 1rem;
+}
+.public-message-success h1 {
+  color: var(--success);
+}
+.public-note {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+.btn-lg {
+  padding: 0.75rem 1.4rem;
+  font-size: 1rem;
+  margin-top: 0.5rem;
+}
+.public-signing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.public-signing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 1.5rem;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.signing-frame {
+  flex: 1;
+  width: 100%;
+  min-height: calc(100vh - 110px);
+  border: 0;
+  background: var(--surface);
+}
+.signer-link-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+/* ==========================================================================
+   My documents (signing inside your account) and People
+   ========================================================================== */
+.nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+.sign-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sign-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.sign-item-highlight,
+.row-highlight td {
+  background: var(--accent-soft);
+}
+.sign-item-highlight {
+  border-color: var(--accent);
+}
+.sign-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.sign-item-title {
+  font-size: 15px;
+}
+.sign-item-method {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+.my-docs-empty {
+  margin: 0;
+}
+.row-muted td {
+  color: var(--muted);
+}
+.in-app-signing {
+  display: flex;
+  flex-direction: column;
+  max-width: 1200px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.in-app-signing-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.in-app-signing-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.in-app-signing-note {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  font-size: 13.5px;
+}
+.signing-frame-inline {
+  min-height: calc(100vh - 190px);
+}
+.credentials {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+}
+.credentials dt {
+  color: var(--muted);
+}
+.credentials dd {
+  margin: 0;
+  user-select: all;
+}
+.password-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.password-row input {
+  flex: 1;
+  min-width: 0;
+}

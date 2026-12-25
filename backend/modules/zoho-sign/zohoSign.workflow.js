@@ -13,6 +13,7 @@ import { conflict, tooManyRequests, unprocessable, ZohoApiError } from '../../ut
 import { logger } from '../../utils/logger.js';
 import { NOTIFICATION_TYPES, notifyOwner } from '../notifications/notification.service.js';
 import { trimRequestResponse } from './zohoSign.constants.js';
+import { createSigningLinks, embeddedSigningProblems, inviteDueSigners, redirectPages, remindEmbeddedSigners } from '../signing/signingLinks.service.js';
 import * as ZohoAuth from './zohoSign.auth.js';
 import * as ZohoSign from './zohoSign.service.js';
 import { pendingNotification, syncDocument } from './zohoSign.sync.js';
@@ -58,6 +59,8 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
     dataCenter: creds?.dataCenter ?? zohoSignConfig.dataCenter,
     requireAadhaar: zohoSignConfig.requireAadhaar,
   });
+  const embedded = zohoSignConfig.embeddedSigning && signers.some((s) => s.action_type === 'SIGN');
+  problems.push(...(await embeddedSigningProblems({ enabled: embedded, signers })));
   if (problems.length) throw unprocessable('The document is not ready to send', problems);
 
   // The file must be exactly what was uploaded.
@@ -74,6 +77,7 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
     {
       document_status: 'sending',
       is_sequential: isSequential ? 1 : 0,
+      signing_mode: embedded ? 'embedded' : 'email',
       email_subject: settings.email_subject,
       email_message: settings.email_message ?? null,
       expiration_days: expirationDays,
@@ -108,6 +112,8 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
       reminderPeriod: settings.reminder_period,
       signers,
       file: { buffer: fileBuffer, mimeType: document.original_mime_type, name: document.original_file_name },
+      embedded,
+      redirectPages: embedded ? redirectPages() : undefined,
     });
     requestId = String(created.request_id);
     const zohoDocumentId = String(created.document_ids?.[0]?.document_id ?? '');
@@ -118,6 +124,7 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
     await withTransaction(async (conn) => {
       await Document.update(documentId, { zoho_request_id: requestId, zoho_document_id: zohoDocumentId, zoho_request_status: created.request_status ?? 'draft' }, conn);
       for (const [signerId, actionId] of actionMap) await DocumentSigner.setZohoAction(signerId, actionId, conn);
+      if (embedded) await createSigningLinks(signers, conn);
     });
 
     const submitted = await ZohoSign.submitRequest(requestId, {
@@ -150,10 +157,11 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
           type: 'sent',
           description:
             `Sent for signature to ${signers.length} recipient(s) via Zoho Sign (${zohoSignConfig.environment})` +
-            (aadhaarNames.length ? `. Aadhaar eSign required for: ${aadhaarNames.join(', ')}` : ''),
+            (aadhaarNames.length ? `. Aadhaar eSign required for: ${aadhaarNames.join(', ')}` : '') +
+            (embedded ? '. Signers sign on this website; their links are emailed from this app' : ''),
           actor: { id: user.id },
           ip,
-          metadata: { zoho_request_id: requestId, environment: zohoSignConfig.environment, is_sequential: isSequential, aadhaar_signers: aadhaarNames.length },
+          metadata: { zoho_request_id: requestId, environment: zohoSignConfig.environment, is_sequential: isSequential, aadhaar_signers: aadhaarNames.length, signing_mode: embedded ? 'embedded' : 'email' },
         },
         conn,
       );
@@ -182,6 +190,7 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
   });
   const pending = pendingNotification(fresh, freshSigners);
   if (pending) await notifyOwner(fresh, pending);
+  if (embedded) await inviteDueSigners(documentId).catch((err) => logger.error({ err, documentId }, 'Could not email signing links'));
   return fresh;
 }
 
@@ -195,9 +204,20 @@ export async function remind({ documentId, user, ip }) {
     const minutes = Math.ceil((cooldownMs - (Date.now() - new Date(document.last_reminded_at).getTime())) / 60_000);
     throw tooManyRequests(`A reminder was sent recently. Try again in ${minutes} minute(s).`);
   }
-  await ZohoSign.remindRecipients(document.zoho_request_id);
+  const signers = await DocumentSigner.listByDocument(documentId);
+  const zohoEmailsSomeone =
+    document.signing_mode !== 'embedded' || signers.some((s) => !s.is_embedded && s.action_type !== 'VIEW' && !['SIGNED', 'APPROVED', 'DECLINED'].includes(s.action_status));
+  if (zohoEmailsSomeone) await ZohoSign.remindRecipients(document.zoho_request_id);
+  const linksSent = await remindEmbeddedSigners({ document, user, ip });
   await Document.update(documentId, { last_reminded_at: new Date() });
-  await DocumentActivity.log({ documentId, type: 'reminded', description: 'Reminder sent to pending recipients', actor: { id: user.id }, ip });
+  await DocumentActivity.log({
+    documentId,
+    type: 'reminded',
+    description: 'Reminder sent to pending recipients',
+    actor: { id: user.id },
+    ip,
+    metadata: { zoho_reminder: zohoEmailsSomeone, signing_links_emailed: linksSent },
+  });
   return { ok: true };
 }
 

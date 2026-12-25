@@ -16,8 +16,9 @@ import * as DocumentSigner from '../../models/DocumentSigner.js';
 import * as storage from '../../services/storage.service.js';
 import { logger } from '../../utils/logger.js';
 import { NOTIFICATION_TYPES, notifyOwner } from '../notifications/notification.service.js';
+import { inviteDueSigners, sendDueReminders } from '../signing/signingLinks.service.js';
 import { resolveCredentials } from './zohoSign.auth.js';
-import { fromZohoTime, isSignerDone, mapRequestStatus, normaliseActionStatus } from './zohoSign.constants.js';
+import { fromZohoTime, mapRequestStatus, nextSigners, normaliseActionStatus } from './zohoSign.constants.js';
 import * as ZohoSign from './zohoSign.service.js';
 
 const SIGNER_STATUS_RANK = { PENDING: 0, UNOPENED: 1, VIEWED: 2, SIGNED: 3, APPROVED: 3, DECLINED: 3 };
@@ -99,16 +100,8 @@ export async function applySignerTransition(conn, document, signer, nextStatus, 
   return notifications;
 }
 
-/** Recipients who must act next (lowest signing order not yet done). */
-function pendingSigners(document, signers) {
-  const open = signers.filter((s) => s.action_type !== 'VIEW' && !isSignerDone(s) && s.action_status !== 'DECLINED');
-  if (!document.is_sequential || !open.length) return open;
-  const nextOrder = Math.min(...open.map((s) => s.signing_order));
-  return open.filter((s) => s.signing_order === nextOrder);
-}
-
 export function pendingNotification(document, signers) {
-  const next = pendingSigners(document, signers);
+  const next = nextSigners(document, signers);
   if (!next.length) return null;
   const names = next.map((s) => s.recipient_name).join(', ');
   return {
@@ -212,6 +205,10 @@ export async function applyRequestDetails(documentId, details, { source }) {
 
   if (!outcome) return null;
   for (const n of notifications) await notifyOwner(outcome.document, n);
+  // Sequential embedded signing: once someone signs, email the link to whoever is next.
+  if (outcome.document.signing_mode === 'embedded') {
+    await inviteDueSigners(documentId).catch((err) => logger.error({ err, documentId }, 'Could not email signing links'));
+  }
   return { previousStatus: outcome.previousStatus, status: outcome.status, changed: outcome.changed };
 }
 
@@ -338,7 +335,7 @@ export async function runSyncCycle() {
     const creds = await resolveCredentials().catch(() => null);
     if (!creds) return { skipped: 'not_connected' };
 
-    const summary = { recovered: 0, synced: 0, files: 0 };
+    const summary = { recovered: 0, synced: 0, files: 0, reminders: 0 };
     for (const { id } of await Document.findStuckSending(STUCK_SENDING_MINUTES)) {
       await recoverStuckSending(id);
       summary.recovered++;
@@ -351,7 +348,8 @@ export async function runSyncCycle() {
       await fetchCompletedFiles(id);
       summary.files++;
     }
-    if (summary.recovered || summary.synced || summary.files) logger.info(summary, 'Zoho Sign sync cycle finished');
+    summary.reminders = await sendDueReminders(zohoSignConfig.syncBatchSize);
+    if (summary.recovered || summary.synced || summary.files || summary.reminders) logger.info(summary, 'Zoho Sign sync cycle finished');
     return summary;
   });
 }

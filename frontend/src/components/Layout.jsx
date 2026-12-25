@@ -1,6 +1,30 @@
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { MY_DOCUMENTS_CHANGED } from '../lib/signing.js';
 import { NotificationBell } from './NotificationBell.jsx';
+
+/** How many documents are waiting for this user's signature. */
+function usePendingSignatures() {
+  const [pending, setPending] = useState(0);
+  const location = useLocation();
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      api
+        .get('/me/signing')
+        .then((r) => !cancelled && setPending(r.pending))
+        .catch(() => {});
+    load();
+    window.addEventListener(MY_DOCUMENTS_CHANGED, load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(MY_DOCUMENTS_CHANGED, load);
+    };
+  }, [location.pathname]);
+  return pending;
+}
 
 function NavIcon({ d }) {
   return (
@@ -13,6 +37,12 @@ function NavIcon({ d }) {
 export function Layout() {
   const { user, logout, can, zoho } = useAuth();
   const isAdmin = can('zoho:manage');
+  // Staff manage documents; everyone else (e.g. employees) only signs what is sent to them.
+  const isStaff = can('documents:read');
+  const pending = usePendingSignatures();
+  useEffect(() => {
+    if (user.app_name) document.title = user.app_name;
+  }, [user.app_name]);
 
   return (
     <div className="app-shell">
@@ -24,12 +54,23 @@ export function Layout() {
               <path d="M9 21c3-1 4-9 7-9s1 7 4 7 2-3 3-3" stroke="white" strokeWidth="2.2" fill="none" strokeLinecap="round" />
             </svg>
           </span>
-          <span className="brand-name">Document Signing</span>
+          <span className="brand-name">{user.app_name || 'Document Signing'}</span>
         </Link>
         <nav className="nav" aria-label="Main">
-          <NavLink to="/" end className="nav-link">
-            <NavIcon d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z" />
-            Dashboard
+          {isStaff && (
+            <NavLink to="/" end className="nav-link">
+              <NavIcon d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z" />
+              Dashboard
+            </NavLink>
+          )}
+          <NavLink to="/my-documents" className="nav-link">
+            <NavIcon d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l3 3" />
+            My documents
+            {pending > 0 && (
+              <span className="nav-count" aria-label={`${pending} waiting for your signature`}>
+                {pending}
+              </span>
+            )}
           </NavLink>
           {can('documents:create') && (
             <NavLink to="/documents/upload" className="nav-link">
@@ -37,10 +78,18 @@ export function Layout() {
               Upload document
             </NavLink>
           )}
-          <NavLink to="/completed" className="nav-link">
-            <NavIcon d="M5 12l4 4L19 6" />
-            Completed
-          </NavLink>
+          {isStaff && (
+            <NavLink to="/completed" className="nav-link">
+              <NavIcon d="M5 12l4 4L19 6" />
+              Completed
+            </NavLink>
+          )}
+          {can('users:manage') && (
+            <NavLink to="/settings/people" className="nav-link">
+              <NavIcon d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8" />
+              People
+            </NavLink>
+          )}
           {isAdmin && (
             <NavLink to="/settings/zoho" className="nav-link">
               <NavIcon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
@@ -67,10 +116,18 @@ export function Layout() {
       <div className="main-column">
         {zoho?.is_test_mode && (
           <div className="env-banner" role="note">
-            <strong>Test mode.</strong> Documents go through the Zoho Sign sandbox. They are watermarked and are <u>not legally binding</u>.
+            {isStaff ? (
+              <>
+                <strong>Test mode.</strong> Documents go through the Zoho Sign sandbox. They are watermarked and are <u>not legally binding</u>.
+              </>
+            ) : (
+              <>
+                <strong>Test mode.</strong> Documents signed here are for testing and are <u>not legally binding</u>.
+              </>
+            )}
           </div>
         )}
-        {zoho && !zoho.connected && (
+        {isStaff && zoho && !zoho.connected && (
           <div className="env-banner env-banner-warning" role="note">
             Zoho Sign is not connected, so documents cannot be sent for signature.{' '}
             {isAdmin ? <Link to="/settings/zoho">Connect Zoho Sign</Link> : 'Ask an administrator to connect it.'}

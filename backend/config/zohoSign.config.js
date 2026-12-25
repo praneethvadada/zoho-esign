@@ -112,6 +112,14 @@ export const zohoSignConfig = Object.freeze({
   remindCooldownMinutes: int(env.ZOHO_SIGN_REMIND_COOLDOWN_MINUTES, 60),
   /** Every "Needs to sign" recipient must use Aadhaar eSign (India data centre only). */
   requireAadhaar: bool(env.ZOHO_SIGN_REQUIRE_AADHAAR, false),
+  /** New signers start with Aadhaar eSign selected; the sender can still change it per signer. */
+  aadhaarDefault: bool(env.ZOHO_SIGN_AADHAAR_DEFAULT, false),
+  /**
+   * Signers sign on this website (Zoho embedded signing): Zoho does not email
+   * them; this app emails each signer a personal link instead (needs SMTP).
+   * https://www.zoho.com/sign/api/embedded-signing.html
+   */
+  embeddedSigning: bool(env.ZOHO_SIGN_EMBEDDED_SIGNING, false),
   maxFileFetchAttempts: int(env.ZOHO_SIGN_MAX_FILE_FETCH_ATTEMPTS, 10),
 });
 
@@ -144,8 +152,13 @@ export function validateZohoSignConfig() {
   if (!['grouped', 'flat'].includes(zohoSignConfig.fieldsFormat)) {
     problems.push('ZOHO_SIGN_FIELDS_FORMAT must be "grouped" or "flat"');
   }
-  if (zohoSignConfig.requireAadhaar && zohoSignConfig.dataCenter !== AADHAAR_DATA_CENTER) {
-    problems.push(`ZOHO_SIGN_REQUIRE_AADHAAR needs ZOHO_SIGN_DATA_CENTER=${AADHAAR_DATA_CENTER}: Zoho offers Aadhaar eSign only in the India data centre`);
+  for (const [flag, on] of [
+    ['ZOHO_SIGN_REQUIRE_AADHAAR', zohoSignConfig.requireAadhaar],
+    ['ZOHO_SIGN_AADHAAR_DEFAULT', zohoSignConfig.aadhaarDefault],
+  ]) {
+    if (on && zohoSignConfig.dataCenter !== AADHAAR_DATA_CENTER) {
+      problems.push(`${flag} needs ZOHO_SIGN_DATA_CENTER=${AADHAAR_DATA_CENTER}: Zoho offers Aadhaar eSign only in the India data centre`);
+    }
   }
   return problems;
 }

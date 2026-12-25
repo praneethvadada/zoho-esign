@@ -1,7 +1,9 @@
 /**
  * One entry point for user-facing notifications: an in-app record plus an
- * email (when SMTP is configured). Recipients of the signing request get
- * their emails from Zoho Sign itself; these go to the document owner.
+ * email (when SMTP is configured); these go to the document owner. Signing
+ * recipients get their emails from Zoho Sign, except signers on this website,
+ * who are told by modules/signing/signingLinks.service.js (in their account
+ * here, if they have one, and by email).
  */
 import { config } from '../../config/index.js';
 import * as Notification from '../../models/Notification.js';
@@ -18,6 +20,8 @@ export const NOTIFICATION_TYPES = Object.freeze({
   DOCUMENT_EXPIRED: 'document_expired',
   DOCUMENT_RECALLED: 'document_recalled',
   SEND_FAILED: 'send_failed',
+  /** To a signer with an account: it is their turn to sign (links to My documents, not the document). */
+  SIGNATURE_REQUESTED: 'signature_requested',
 });
 
 /**

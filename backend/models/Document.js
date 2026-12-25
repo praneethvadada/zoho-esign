@@ -36,6 +36,7 @@ const UPDATABLE_COLUMNS = new Set([
   'zoho_last_response',
   'document_status',
   'is_sequential',
+  'signing_mode',
   'email_subject',
   'email_message',
   'expiration_days',
@@ -95,6 +96,19 @@ export async function findById(id, db = getPool(), { forUpdate = false, includeD
     db,
   );
   return rows[0] ?? null;
+}
+
+/** Several documents (not deleted) with their owner's name, keyed by id. */
+export async function findManyByIds(ids, db = getPool()) {
+  if (!ids.length) return new Map();
+  const rows = await query(
+    `SELECT d.*, u.name AS created_by_name, u.email AS created_by_email
+       FROM documents d JOIN users u ON u.id = d.created_by
+      WHERE d.id IN (?) AND d.deleted_at IS NULL`,
+    [ids],
+    db,
+  );
+  return new Map(rows.map((r) => [Number(r.id), r]));
 }
 
 export async function findByZohoRequestId(requestId, db = getPool()) {

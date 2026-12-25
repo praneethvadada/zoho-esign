@@ -58,7 +58,7 @@ export async function startMockZoho() {
     } else if (contentType.startsWith('application/x-www-form-urlencoded')) {
       form = new URLSearchParams(raw.toString());
     }
-    const call = { method: req.method, path, headers: req.headers, form, raw };
+    const call = { method: req.method, path, query: url.searchParams, headers: req.headers, form, raw };
     calls.push(call);
 
     const failure = failures.find((f) => f.times > 0 && f.match(req.method, path));
@@ -113,6 +113,7 @@ export async function startMockZoho() {
         email_reminders: data.email_reminders,
         reminder_period: data.reminder_period,
         notes: data.notes,
+        redirect_pages: data.redirect_pages,
         document_ids: [{ document_id: String(++idCounter), document_name: file.name, total_pages: 1 }],
         // Deliberately reversed: the client must not rely on array order.
         actions: [...data.actions].reverse().map((a) => ({ ...a, action_id: String(++idCounter), action_status: 'NOACTION' })),
@@ -121,6 +122,17 @@ export async function startMockZoho() {
       };
       requests.set(requestId, record);
       return send(res, 200, { code: 0, status: 'success', message: 'Document has been added', requests: structuredClone(record) });
+    }
+
+    // Embedded signing: one-time signing URL for an action marked is_embedded.
+    const embed = path.match(/^\/api\/v1\/requests\/(\d+)\/actions\/(\d+)\/embedtoken$/);
+    if (embed && req.method === 'POST') {
+      const record = requests.get(embed[1]);
+      const action = record?.actions.find((a) => a.action_id === embed[2]);
+      if (!action) return send(res, 404, { code: 4004, status: 'failure', message: 'Action does not exist' });
+      if (!action.is_embedded) return send(res, 400, { code: 4021, status: 'failure', message: 'Recipient is not an embedded signer' });
+      if (record.request_status !== 'inprogress') return send(res, 400, { code: 4022, status: 'failure', message: 'Document is not in progress' });
+      return send(res, 200, { code: 0, status: 'success', sign_url: `https://sign.mock.test/embedded/${embed[2]}?t=${++idCounter}` });
     }
 
     const m = path.match(/^\/api\/v1\/requests\/(\d+)(?:\/(\w+))?$/);

@@ -28,7 +28,17 @@ curl -c jar -b jar $H -H 'Content-Type: application/json' \
 |---|---|---|
 | POST | `/auth/login` | `{email, password}` → user + permissions. Rate limited to 10 failures per 15 min. |
 | POST | `/auth/logout` | Clears the session cookie. |
-| GET | `/auth/me` | Current user. |
+| GET | `/auth/me` | Current user, with `permissions` and `app_name`. |
+| GET | `/auth/app` | Public: `{app_name}` for the login page. |
+
+### People (`users:manage`, administrators)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/users` | Everyone: `id, name, email, role, is_active, last_login_at, created_at`. Never password hashes. |
+| POST | `/users` | `{name, email, role, password}` (password at least 10 characters). 409 if the email is taken. Roles: `admin`, `sender`, `viewer`, `employee`. |
+| PATCH | `/users/:id` | Any of `{name, role, is_active, password}`. An administrator cannot change their own role or switch themselves off (409). Switching an account off ends its access on its next request. |
+| GET | `/users/directory` | `documents:create`: `[{name, email}]` of active people, for picking recipients. |
 
 ## Zoho Sign connection
 
@@ -104,7 +114,7 @@ curl -b jar $H -F files=@contract.pdf -F document_name='Service agreement' -F ca
 |---|---|
 | `action_type` | `SIGN`, `APPROVER` or `VIEW`. At least one recipient must sign or approve. |
 | `verification_type` | `EMAIL`, `SMS` (needs a phone and country code), `OFFLINE` (needs `verification_code`, 4–32 chars, stored encrypted and never returned), or `NONE`. |
-| `signing_method` | `STANDARD` (default) or `AADHAAR`, which makes the signer use Aadhaar eSign. Only for `action_type: "SIGN"`. It is sent to Zoho as `allowed_cloud_provider_ids: [25]`. Sending is refused unless the connected Zoho account is in the India data centre. With `ZOHO_SIGN_REQUIRE_AADHAAR=true`, every signer is stored as `AADHAAR` whatever is sent. |
+| `signing_method` | `STANDARD` or `AADHAAR`; if omitted, `AADHAAR` when `ZOHO_SIGN_AADHAAR_DEFAULT=true`, otherwise `STANDARD`. `AADHAAR` which makes the signer use Aadhaar eSign. Only for `action_type: "SIGN"`. It is sent to Zoho as `allowed_cloud_provider_ids: [25]`. Sending is refused unless the connected Zoho account is in the India data centre. With `ZOHO_SIGN_REQUIRE_AADHAAR=true`, every signer is stored as `AADHAAR` whatever is sent. |
 | `signing_order` | Renumbered 1..n for sequential signing. Every recipient gets 1 for parallel. |
 | `id` | Send an existing signer's `id` to update it and keep its fields. Signers that are left out are deleted along with their fields. |
 
@@ -157,8 +167,43 @@ It then locks the document (`draft|failed → sending`), creates the Zoho reques
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/documents/:id/signing-status` | Local status plus signers. `?refresh=true` fetches the latest from Zoho (throttled per document by `ZOHO_SIGN_MANUAL_REFRESH_MIN_SECONDS`). |
-| POST | `/documents/:id/remind` | Zoho re-emails pending recipients. One reminder per `ZOHO_SIGN_REMIND_COOLDOWN_MINUTES` (429 otherwise). |
+| POST | `/documents/:id/remind` | Zoho re-emails pending recipients. For signers on this website, the app re-emails their personal link instead. One reminder per `ZOHO_SIGN_REMIND_COOLDOWN_MINUTES` (429 otherwise). |
 | POST | `/documents/:id/recall` | `{reason?}`. Cancels signing at Zoho. Only for `awaiting_signature` and `partially_signed`. |
+
+### Signing on this website (`ZOHO_SIGN_EMBEDDED_SIGNING=true`)
+
+When a document is sent, every `SIGN` recipient is created at Zoho with `is_embedded: true`, so Zoho sends them no email. Each one gets a personal link, `<FRONTEND_URL>/sign#<token>`, emailed from `SMTP_FROM` when it is their turn (immediately for parallel signing), with reminders every `reminder_period` days. The request also sets `redirect_pages`, which sends signers back to `/sign/complete?result=signed|completed|declined|later`. Documents record `signing_mode` (`email` or `embedded`), and signers record `is_embedded`, `invited_at`, `last_invited_at`, `invite_count` and `link_opened_at`. The token is never returned by the API except through the audited "copy link" endpoint below.
+
+Sender endpoints (session cookie, `send` permission on the document):
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/documents/:id/signers/:signerId/resend-link` | Emails the link again. 409 if it isn't that signer's turn, or they've already signed. |
+| POST | `/documents/:id/signers/:signerId/signing-link` | Returns `{url}` so the link can be shared another way. Recorded as `signing_link_copied`. |
+
+Public endpoints for signers (no account; the token goes in the JSON body so it stays out of URLs and logs; rate-limited per IP):
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/public/signing/lookup` | `{token, refresh?}` | `{app_name, document_name, sender_name, recipient_name, signing_method: aadhaar\|electronic, expires_at, state}`. `state` is one of `ready`, `waiting` (not their turn), `signed`, `completed`, `declined`, `expired`, `recalled` or `unavailable`. `refresh: true` pulls the latest status from Zoho first, at most once every 10 s per document. Unknown tokens return 404. |
+| POST | `/public/signing/session` | `{token}` | `{sign_url}`: a one-time Zoho signing URL, valid for 2 minutes, from `POST /requests/{id}/actions/{action_id}/embedtoken` with `host` set to the `FRONTEND_URL` origin. 409 `NOT_READY` unless `state` is `ready`. 502 `SIGNING_UNAVAILABLE` if Zoho refuses, also recorded as `signing_session_failed`. |
+
+Signing inside your account (any signed-in user; recipients are matched on the account's email; any other id returns 404):
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/me/signing` | `{data: [...], pending, app_name}`. Each item: `signer_id, document_id, document_name, sender_name, action_type, signing_method, state, sent_at, expires_at, completed_at, signed_at, can_download_signed`. `state` is as above, plus `by_email` for a recipient who acts through Zoho's own email (approvers, viewers, documents not signed on this website). Drafts and failed sends are not listed. |
+| POST | `/me/signing/:signerId/session` | `{sign_url}`, as `/public/signing/session`. Recorded as `signing_session_started` by that user, with `via: account`. |
+| POST | `/me/signing/:signerId/refresh` | Pulls the latest status (at most once every 10 s per document) and returns the item. Call it after signing. |
+| GET | `/me/signing/:signerId/signed` | The signed PDF, for any recipient of a completed document. Audited like other downloads. |
+
+When it is the turn of a signer who has an active account, they get an in-app notification of type `signature_requested` and, if SMTP is set, an email whose button opens `/my-documents?open=<signerId>` (login required) instead of the personal link. With no SMTP, sending is refused only if a signer has no account.
+
+```bash
+curl -s -X POST https://sign.example.com/api/public/signing/lookup \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+  -d '{"token":"<43-character token from the email link>"}'
+```
 
 ## Downloads
 

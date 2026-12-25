@@ -126,6 +126,17 @@ export function isSignerDone(signer) {
 }
 
 /**
+ * Recipients who must act next: everyone not done in a parallel request, or
+ * the lowest open signing order in a sequential one. Viewers never block.
+ */
+export function nextSigners(document, signers) {
+  const open = signers.filter((s) => s.action_type !== 'VIEW' && !isSignerDone(s) && s.action_status !== 'DECLINED');
+  if (!document.is_sequential || !open.length) return open;
+  const nextOrder = Math.min(...open.map((s) => s.signing_order));
+  return open.filter((s) => s.signing_order === nextOrder);
+}
+
+/**
  * Map Zoho's request_status (plus recipient progress) to our document_status.
  * Returns null when the value is unknown or carries no new information.
  */

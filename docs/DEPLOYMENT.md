@@ -103,10 +103,13 @@ ZOHO_SIGN_CLIENT_SECRET=<from the Zoho API console>
 ZOHO_SIGN_REDIRECT_URI=https://sign.example.com/api/zoho-sign/callback
 ZOHO_SIGN_DATA_CENTER=com            # in, eu, com.au … where your Zoho account lives
 # ZOHO_SIGN_REQUIRE_AADHAAR=true     # every signer must use Aadhaar eSign (needs DATA_CENTER=in)
+# ZOHO_SIGN_AADHAAR_DEFAULT=true     # or: Aadhaar preselected, the sender may change it per signer
+# ZOHO_SIGN_EMBEDDED_SIGNING=true    # signers sign on this site (in their account, or by emailed link); links come from SMTP_FROM
+# APP_NAME=Your Company Sign         # platform name on the login page, sidebar, signing pages and emails
 ZOHO_SIGN_ENVIRONMENT=sandbox        # switch to production after the sandbox checklist passes
 ZOHO_SIGN_WEBHOOK_SECRET=<generated>
 
-SMTP_HOST=… SMTP_USER=… SMTP_PASSWORD=… SMTP_FROM=…   # optional
+SMTP_HOST=… SMTP_USER=… SMTP_PASSWORD=… SMTP_FROM=…   # optional, but required with ZOHO_SIGN_EMBEDDED_SIGNING
 ```
 
 `DB_SOCKET_PATH` is important. Over TCP without TLS, MySQL 8 refuses the app's login after every MySQL restart, and the app would then fail to start after a reboot. The socket avoids this.

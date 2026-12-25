@@ -3,6 +3,7 @@ import * as Document from '../../models/Document.js';
 import * as DocumentActivity from '../../models/DocumentActivity.js';
 import * as DocumentSignatureField from '../../models/DocumentSignatureField.js';
 import * as DocumentSigner from '../../models/DocumentSigner.js';
+import * as User from '../../models/User.js';
 import * as storage from '../../services/storage.service.js';
 import { notFound } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
@@ -29,6 +30,7 @@ export function serializeDocument(doc, user) {
     zoho_environment: doc.zoho_environment,
     has_zoho_request: Boolean(doc.zoho_request_id),
     is_sequential: Boolean(doc.is_sequential),
+    signing_mode: doc.signing_mode ?? 'email',
     email_subject: doc.email_subject,
     email_message: doc.email_message,
     expiration_days: doc.expiration_days,
@@ -81,10 +83,12 @@ export async function categories(req, res) {
 export async function getOne(req, res) {
   const doc = req.document;
   const [signers, fields] = await Promise.all([DocumentSigner.listByDocument(doc.id), DocumentSignatureField.listByDocument(doc.id)]);
+  // Recipients with an account here sign from "My documents" after logging in.
+  const accounts = await User.activeEmails(signers.map((s) => s.recipient_email));
   res.json({
     data: {
       ...serializeDocument(doc, req.user),
-      signers: signers.map(service.publicSigner),
+      signers: signers.map((s) => ({ ...service.publicSigner(s), has_account: accounts.has(s.recipient_email) })),
       fields,
     },
   });

@@ -16,8 +16,12 @@ function requireRequests(data, operation) {
   return data.requests;
 }
 
-/** Build the "actions" array for document creation from our signer rows. */
-export function buildActions(signers, { isSequential }) {
+/**
+ * Build the "actions" array for document creation from our signer rows.
+ * embedded: signers sign on this website; Zoho then sends them no emails.
+ * Zoho allows embedding only for action_type SIGN.
+ */
+export function buildActions(signers, { isSequential, embedded = false }) {
   return signers.map((s, index) => {
     const action = {
       action_type: s.action_type,
@@ -36,6 +40,7 @@ export function buildActions(signers, { isSequential }) {
       action.recipient_phonenumber = s.recipient_phone;
     }
     if (s.private_notes) action.private_notes = s.private_notes;
+    if (embedded && s.action_type === 'SIGN') action.is_embedded = true;
     return action;
   });
 }
@@ -44,14 +49,16 @@ export function buildActions(signers, { isSequential }) {
  * POST /requests (multipart): upload the file and create a draft with recipients.
  * Not retried automatically: a retry after a lost response could create a duplicate draft.
  */
-export async function createRequest({ requestName, notes, isSequential, expirationDays, emailReminders, reminderPeriod, signers, file }) {
+export async function createRequest({ requestName, notes, isSequential, expirationDays, emailReminders, reminderPeriod, signers, file, embedded = false, redirectPages }) {
   const payload = {
     requests: {
       request_name: requestName,
       is_sequential: Boolean(isSequential),
-      actions: buildActions(signers, { isSequential }),
+      actions: buildActions(signers, { isSequential, embedded }),
     },
   };
+  // Where Zoho sends an embedded signer afterwards: sign_success, sign_completed, sign_declined, sign_later.
+  if (redirectPages) payload.requests.redirect_pages = redirectPages;
   if (notes) payload.requests.notes = notes;
   if (expirationDays) payload.requests.expiration_days = expirationDays;
   payload.requests.email_reminders = Boolean(emailReminders);
@@ -92,6 +99,27 @@ export async function submitRequest(requestId, { documentId, actions }) {
     form: { data: JSON.stringify({ requests: { actions: zohoActions } }) },
   });
   return requireRequests(data, 'requests.submit');
+}
+
+/**
+ * POST /requests/{id}/actions/{action_id}/embedtoken: a one-time signing URL for
+ * an embedded recipient, valid for two minutes. "host" is the origin of the page
+ * that shows it. Zoho's docs pass host both in the query string and as a form
+ * field in different samples, so both are sent. Retrying only mints another URL.
+ */
+export async function getEmbeddedSignUrl(requestId, actionId, host) {
+  const data = await zohoRequest('requests.embedtoken', {
+    method: 'POST',
+    path: `/requests/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(actionId)}/embedtoken`,
+    query: { host },
+    form: { host },
+    idempotent: true,
+  });
+  const signUrl = data?.sign_url;
+  if (typeof signUrl !== 'string' || !/^https?:\/\//i.test(signUrl)) {
+    throw new ZohoApiError({ message: 'Signing link response has no sign_url', operation: 'requests.embedtoken', body: data });
+  }
+  return signUrl;
 }
 
 /** GET /requests/{id}: authoritative status of a request and its recipients. */

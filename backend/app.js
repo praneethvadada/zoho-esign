@@ -9,6 +9,9 @@ import { errorHandler, notFoundHandler } from './middleware/error.middleware.js'
 import { authRouter } from './modules/auth/auth.routes.js';
 import { documentsRouter } from './modules/documents/documents.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { mySigningRouter } from './modules/signing/mySigning.routes.js';
+import { publicSigningRouter, signingLinkRouter } from './modules/signing/signing.routes.js';
+import { usersRouter } from './modules/users/users.routes.js';
 import { zohoSignAuthRouter, zohoSignDocumentRouter, zohoSignWebhookRouter } from './modules/zoho-sign/zohoSign.routes.js';
 import { logger } from './utils/logger.js';
 
@@ -29,6 +32,9 @@ export function createApp() {
           styleSrc: ["'self'", "'unsafe-inline'"],
           connectSrc: ["'self'"],
           frameAncestors: ["'self'"],
+          // The signing page shows the provider's signing screen in a frame; it may hand over to
+          // other HTTPS pages (e.g. the Aadhaar eSign provider) inside that frame.
+          frameSrc: ["'self'", 'https:'],
           objectSrc: ["'none'"],
         },
       },
@@ -75,6 +81,10 @@ export function createApp() {
   app.use('/api/documents', zohoSignDocumentRouter);
   app.use('/api/documents', documentsRouter);
   app.use('/api/notifications', notificationsRouter);
+  app.use('/api/public/signing', publicSigningRouter);
+  app.use('/api/documents', signingLinkRouter);
+  app.use('/api/me/signing', mySigningRouter);
+  app.use('/api/users', usersRouter);
   app.use('/api', notFoundHandler);
 
   // Serve the built frontend (single-page app) when it exists.

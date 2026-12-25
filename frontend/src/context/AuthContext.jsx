@@ -18,6 +18,11 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    // Signers have no account: the public signing pages never ask who is logged in.
+    if (/^\/sign(\/|$)/.test(window.location.pathname)) {
+      setLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     api
       .get('/auth/me')

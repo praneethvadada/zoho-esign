@@ -18,6 +18,36 @@ export async function findById(id, db = getPool()) {
   return rows[0] ?? null;
 }
 
+/** Every recipient of the given documents, grouped by document id. */
+export async function listByDocuments(documentIds, db = getPool()) {
+  const byDocument = new Map(documentIds.map((id) => [Number(id), []]));
+  if (!documentIds.length) return byDocument;
+  const rows = await query(
+    `SELECT * FROM document_signers WHERE document_id IN (?) ORDER BY signing_order ASC, id ASC`,
+    [documentIds],
+    db,
+  );
+  for (const row of rows) byDocument.get(Number(row.document_id))?.push(row);
+  return byDocument;
+}
+
+/**
+ * "My documents": the recipient rows for one email address on documents that
+ * have been sent (not drafts, failed sends or deleted documents), newest first.
+ */
+export async function listSentToEmail(email, excludedStatuses, limit = 100, db = getPool()) {
+  return query(
+    `SELECT s.id, s.document_id
+       FROM document_signers s JOIN documents d ON d.id = s.document_id
+      WHERE s.recipient_email = ? AND d.deleted_at IS NULL AND d.zoho_request_id IS NOT NULL
+        AND d.document_status NOT IN (?)
+      ORDER BY COALESCE(d.sent_at, d.created_at) DESC, s.id DESC
+      LIMIT ?`,
+    [String(email).toLowerCase(), excludedStatuses, limit],
+    db,
+  );
+}
+
 /**
  * Replace the signer list of a draft. Rows with a known id are updated (so
  * their field assignments survive), new rows are inserted, missing rows are
@@ -93,9 +123,65 @@ export async function setZohoAction(id, actionId, db = getPool()) {
 export async function clearZohoActions(documentId, db = getPool()) {
   await db.query(
     `UPDATE document_signers SET action_id = NULL, action_status = 'PENDING', viewed_at = NULL, signed_at = NULL,
-            declined_at = NULL, decline_reason = NULL
+            declined_at = NULL, decline_reason = NULL, is_embedded = 0, signing_token_hash = NULL,
+            signing_token_encrypted = NULL, invited_at = NULL, last_invited_at = NULL, invite_count = 0, link_opened_at = NULL
       WHERE document_id = ?`,
     [documentId],
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Signing on this website (embedded signing)
+// ---------------------------------------------------------------------------
+
+export async function setSigningLink(id, { tokenHash, tokenEncrypted }, db = getPool()) {
+  await db.query(
+    `UPDATE document_signers SET is_embedded = 1, signing_token_hash = ?, signing_token_encrypted = ? WHERE id = ?`,
+    [tokenHash, tokenEncrypted, id],
+  );
+}
+
+export async function findBySigningTokenHash(tokenHash, db = getPool()) {
+  const rows = await query('SELECT * FROM document_signers WHERE signing_token_hash = ? AND is_embedded = 1', [tokenHash], db);
+  return rows[0] ?? null;
+}
+
+/** Claim the first invitation atomically: true only for the caller that should send it. */
+export async function claimFirstInvite(id, db = getPool()) {
+  const [res] = await db.query(
+    `UPDATE document_signers SET invited_at = NOW(), last_invited_at = NOW(), invite_count = invite_count + 1
+      WHERE id = ? AND invited_at IS NULL`,
+    [id],
+  );
+  return res.affectedRows === 1;
+}
+
+export async function markReinvited(id, db = getPool()) {
+  await db.query(
+    `UPDATE document_signers SET invited_at = COALESCE(invited_at, NOW()), last_invited_at = NOW(), invite_count = invite_count + 1
+      WHERE id = ?`,
+    [id],
+  );
+}
+
+export async function markLinkOpened(id, db = getPool()) {
+  await db.query('UPDATE document_signers SET link_opened_at = COALESCE(link_opened_at, NOW()) WHERE id = ?', [id]);
+}
+
+/** Embedded signers whose automatic reminder is due (reminder_period days since the last email). */
+export async function findDueEmbeddedReminders(inFlightStatuses, limit = 50, db = getPool()) {
+  return query(
+    `SELECT s.id AS signer_id, s.document_id
+       FROM document_signers s JOIN documents d ON d.id = s.document_id
+      WHERE d.deleted_at IS NULL AND d.signing_mode = 'embedded' AND d.document_status IN (?)
+        AND d.email_reminders = 1 AND d.reminder_period IS NOT NULL
+        AND s.is_embedded = 1 AND s.invited_at IS NOT NULL
+        AND s.action_status NOT IN ('SIGNED', 'APPROVED', 'DECLINED')
+        AND s.last_invited_at < NOW() - INTERVAL d.reminder_period DAY
+      ORDER BY s.last_invited_at ASC
+      LIMIT ?`,
+    [inFlightStatuses, limit],
+    db,
   );
 }
 

@@ -4,12 +4,16 @@
  *
  * "*:any" permissions grant access to every document; "*:own" only to
  * documents the user created. Ownership is checked in canAccessDocument().
+ *
+ * Every signed-in user, whatever their role, can see and sign the documents
+ * sent to their own email address ("My documents"). An employee can do only that.
  */
-export const ROLES = Object.freeze(['admin', 'sender', 'viewer']);
+export const ROLES = Object.freeze(['admin', 'sender', 'viewer', 'employee']);
 
 const ROLE_PERMISSIONS = Object.freeze({
   admin: [
     'zoho:manage',
+    'users:manage',
     'documents:create',
     'documents:read:any',
     'documents:write:any',
@@ -24,6 +28,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'documents:delete:own',
   ],
   viewer: ['documents:read:any'],
+  employee: [],
 });
 
 export function permissionsFor(role) {

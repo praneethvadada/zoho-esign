@@ -29,6 +29,8 @@ export const config = Object.freeze({
   host: env.HOST || '127.0.0.1',
   /** Public URL of this backend (used for the OAuth redirect and email links). */
   appBaseUrl,
+  /** Name shown to signers on the signing pages and in emails sent to them. */
+  appName: (env.APP_NAME || 'Document Signing').trim(),
   /** Where the browser UI lives. Same as appBaseUrl when the backend serves the built frontend. */
   frontendUrl: (env.FRONTEND_URL || appBaseUrl).replace(/\/+$/, ''),
   /** Comma-separated origins allowed to call the API with credentials (dev only; prod is same-origin). */

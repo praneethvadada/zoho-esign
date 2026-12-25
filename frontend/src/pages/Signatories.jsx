@@ -17,8 +17,9 @@ const blankSigner = (order) => ({
   designation: '',
   signing_order: order,
   action_type: 'SIGN',
-  verification_type: 'EMAIL',
-  signing_method: 'STANDARD',
+  // null = use the server's defaults (see methodOf / verificationOf below).
+  verification_type: null,
+  signing_method: null,
   verification_code: '',
   has_verification_code: false,
   private_notes: '',
@@ -28,17 +29,33 @@ export function Signatories() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { zoho } = useAuth();
+  const { zoho, can } = useAuth();
   const aadhaarRequired = Boolean(zoho?.aadhaar?.required);
   const aadhaarAvailable = Boolean(zoho?.aadhaar?.available);
+  const aadhaarDefault = Boolean(zoho?.aadhaar?.default);
+  const embedded = Boolean(zoho?.embedded_signing);
   // When Aadhaar is mandatory the server stores AADHAAR for every signer whatever is sent.
-  const methodOf = (s) => (aadhaarRequired ? 'AADHAAR' : s.signing_method);
+  const methodOf = (s) => (aadhaarRequired ? 'AADHAAR' : s.signing_method ?? (aadhaarDefault && aadhaarAvailable ? 'AADHAAR' : 'STANDARD'));
+  // Signing on this website: the personal link already identifies the signer, and Zoho's
+  // email/SMS codes would arrive with Zoho's branding, so new signers default to none.
+  const verificationOf = (s) => s.verification_type ?? (embedded ? 'NONE' : 'EMAIL');
   const { document, error, loading } = useDocument(id);
   const [signers, setSigners] = useState([]);
   const [isSequential, setIsSequential] = useState(true);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [saving, setSaving] = useState(false);
+  // People with an account here: pick them by name or email; they sign from "My documents".
+  const [people, setPeople] = useState([]);
+  const canPickPeople = can('documents:create');
+  useEffect(() => {
+    if (!canPickPeople) return;
+    api
+      .get('/users/directory')
+      .then((r) => setPeople(r.data))
+      .catch(() => {});
+  }, [canPickPeople]);
+  const personByEmail = (email) => people.find((p) => p.email === String(email).trim().toLowerCase());
 
   useEffect(() => {
     if (!document) return;
@@ -65,6 +82,16 @@ export function Signatories() {
 
   function update(key, patch) {
     setSigners((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  }
+
+  /** Typing or picking a colleague's name or email fills in the other one. */
+  function pickName(s, name) {
+    const match = people.find((p) => p.name === name);
+    update(s.key, match && !s.recipient_email ? { recipient_name: name, recipient_email: match.email } : { recipient_name: name });
+  }
+  function pickEmail(s, email) {
+    const match = personByEmail(email);
+    update(s.key, match && !s.recipient_name ? { recipient_email: email, recipient_name: match.name } : { recipient_email: email });
   }
 
   function move(index, delta) {
@@ -96,7 +123,7 @@ export function Signatories() {
         designation: s.designation,
         signing_order: i + 1,
         action_type: s.action_type,
-        verification_type: s.verification_type,
+        verification_type: verificationOf(s),
         signing_method: s.action_type === 'SIGN' ? methodOf(s) : 'STANDARD',
         verification_code: s.verification_code,
         private_notes: s.private_notes,
@@ -129,6 +156,24 @@ export function Signatories() {
       </div>
 
       <form onSubmit={onSubmit} className="stack" noValidate>
+        {people.length > 0 && (
+          <>
+            <datalist id="people-names">
+              {people.map((p) => (
+                <option key={p.email} value={p.name}>
+                  {p.email}
+                </option>
+              ))}
+            </datalist>
+            <datalist id="people-emails">
+              {people.map((p) => (
+                <option key={p.email} value={p.email}>
+                  {p.name}
+                </option>
+              ))}
+            </datalist>
+          </>
+        )}
         <div className="card">
           <span className="field-label" id="mode-label">
             Signing order
@@ -171,20 +216,24 @@ export function Signatories() {
             <div className="form-grid">
               <label className={`field ${err(i, 'recipient_name') ? 'field-error' : ''}`}>
                 <span className="field-label">Full name *</span>
-                <input value={s.recipient_name} maxLength={150} onChange={(e) => update(s.key, { recipient_name: e.target.value })} aria-invalid={Boolean(err(i, 'recipient_name'))} />
+                <input value={s.recipient_name} maxLength={150} list={people.length ? 'people-names' : undefined} autoComplete="off" onChange={(e) => pickName(s, e.target.value)} aria-invalid={Boolean(err(i, 'recipient_name'))} />
                 {err(i, 'recipient_name') && <span className="field-message">{err(i, 'recipient_name')}</span>}
               </label>
               <label className={`field ${err(i, 'recipient_email') ? 'field-error' : ''}`}>
                 <span className="field-label">Email address *</span>
-                <input type="email" value={s.recipient_email} onChange={(e) => update(s.key, { recipient_email: e.target.value })} aria-invalid={Boolean(err(i, 'recipient_email'))} />
-                {err(i, 'recipient_email') && <span className="field-message">{err(i, 'recipient_email')}</span>}
+                <input type="email" value={s.recipient_email} list={people.length ? 'people-emails' : undefined} autoComplete="off" onChange={(e) => pickEmail(s, e.target.value)} aria-invalid={Boolean(err(i, 'recipient_email'))} />
+                {err(i, 'recipient_email') ? (
+                  <span className="field-message">{err(i, 'recipient_email')}</span>
+                ) : (
+                  personByEmail(s.recipient_email) && <span className="hint">Has an account here: signs from My documents after logging in.</span>
+                )}
               </label>
               <label className="field">
                 <span className="field-label">Designation</span>
                 <input value={s.designation} maxLength={150} placeholder="e.g. Director" onChange={(e) => update(s.key, { designation: e.target.value })} />
               </label>
               <div className={`field ${err(i, 'recipient_phone') ? 'field-error' : ''}`}>
-                <span className="field-label">Mobile number {s.verification_type === 'SMS' ? '*' : '(optional)'}</span>
+                <span className="field-label">Mobile number {verificationOf(s) === 'SMS' ? '*' : '(optional)'}</span>
                 <div className="phone-row">
                   <input aria-label="Country code" className="cc-input" placeholder="+91" value={s.recipient_country_code} onChange={(e) => update(s.key, { recipient_country_code: e.target.value })} />
                   <input aria-label="Mobile number" inputMode="numeric" placeholder="9876543210" value={s.recipient_phone} onChange={(e) => update(s.key, { recipient_phone: e.target.value.replace(/\D/g, '') })} />
@@ -201,12 +250,15 @@ export function Signatories() {
               </label>
               <label className="field">
                 <span className="field-label">Identity verification</span>
-                <select value={s.verification_type} onChange={(e) => update(s.key, { verification_type: e.target.value })}>
+                <select value={verificationOf(s)} onChange={(e) => update(s.key, { verification_type: e.target.value })}>
                   <option value="EMAIL">Email one-time code</option>
                   <option value="SMS">SMS one-time code</option>
                   <option value="OFFLINE">Offline code (you share it)</option>
                   <option value="NONE">No extra verification</option>
                 </select>
+                {embedded && s.action_type === 'SIGN' && ['EMAIL', 'SMS'].includes(verificationOf(s)) && (
+                  <span className="hint">Email and SMS codes are sent by Zoho with Zoho&apos;s branding. Choose another option to keep Zoho out of sight.</span>
+                )}
               </label>
               {s.action_type === 'SIGN' && (
                 <label className={`field ${err(i, 'signing_method') ? 'field-error' : ''}`}>
@@ -219,21 +271,23 @@ export function Signatories() {
                     <option value="STANDARD" disabled={aadhaarRequired}>
                       Electronic signature
                     </option>
-                    <option value="AADHAAR" disabled={!aadhaarAvailable && s.signing_method !== 'AADHAAR'}>
+                    <option value="AADHAAR" disabled={!aadhaarAvailable && methodOf(s) !== 'AADHAAR'}>
                       Aadhaar eSign (OTP to Aadhaar-linked mobile)
                     </option>
                   </select>
                   <span className="hint">
                     {aadhaarRequired
                       ? 'Aadhaar eSign is required for every signer.'
-                      : aadhaarAvailable
-                        ? 'Aadhaar eSign uses 2 Zoho Sign credits per signature.'
-                        : 'Aadhaar eSign needs a Zoho Sign account in the India data centre.'}
+                      : !aadhaarAvailable
+                        ? 'Aadhaar eSign needs a Zoho Sign account in the India data centre.'
+                        : aadhaarDefault
+                          ? 'Aadhaar eSign is selected by default; change it if this signer should sign normally. 2 Zoho Sign credits per Aadhaar signature.'
+                          : 'Aadhaar eSign uses 2 Zoho Sign credits per signature.'}
                   </span>
                   {err(i, 'signing_method') && <span className="field-message">{err(i, 'signing_method')}</span>}
                 </label>
               )}
-              {s.verification_type === 'OFFLINE' && (
+              {verificationOf(s) === 'OFFLINE' && (
                 <label className={`field ${err(i, 'verification_code') ? 'field-error' : ''}`}>
                   <span className="field-label">Verification code {s.has_verification_code ? '(leave blank to keep current)' : '*'}</span>
                   <input type="password" autoComplete="new-password" minLength={4} maxLength={32} value={s.verification_code} onChange={(e) => update(s.key, { verification_code: e.target.value })} />

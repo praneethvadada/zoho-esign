@@ -86,6 +86,24 @@ export function DocumentDetails() {
       if (!res.data.refreshed) toast.info('Status was updated moments ago.');
     }, 'Status refreshed from Zoho Sign');
 
+  const copyLink = (s) =>
+    run(`copy-${s.id}`, async () => {
+      const res = await api.post(`/documents/${id}/signers/${s.id}/signing-link`);
+      try {
+        await navigator.clipboard.writeText(res.data.url);
+      } catch {
+        // Some browsers refuse clipboard access after an await; let the user copy it by hand.
+        window.prompt(`Signing link for ${s.recipient_name}. Share it only with them:`, res.data.url);
+      }
+    }, `Signing link copied. Share it only with ${s.recipient_name}.`);
+
+  const resendLink = (s) =>
+    run(
+      `resend-${s.id}`,
+      () => api.post(`/documents/${id}/signers/${s.id}/resend-link`),
+      s.has_account ? `${s.recipient_name} has been reminded` : `Signing link emailed to ${s.recipient_name}`,
+    );
+
   const editTarget = !signers.length ? 'signers' : !document.fields.length ? 'fields' : 'review';
 
   return (
@@ -222,6 +240,12 @@ export function DocumentDetails() {
               <dd>{formatDate(document.created_at)}</dd>
               <dt>Sent</dt>
               <dd>{formatDate(document.sent_at)}</dd>
+              {document.sent_at && (
+                <>
+                  <dt>Signing</dt>
+                  <dd>{document.signing_mode === 'embedded' ? 'On this website (links emailed from this app)' : 'Through Zoho Sign emails'}</dd>
+                </>
+              )}
               <dt>Expires</dt>
               <dd>{formatDate(document.expires_at)}</dd>
               <dt>Completed</dt>
@@ -284,6 +308,30 @@ export function DocumentDetails() {
                     <td>
                       <SignerStatusBadge status={s.action_status} actionType={s.action_type} />
                       {s.decline_reason && <div className="cell-sub text-danger">“{s.decline_reason}”</div>}
+                      {s.is_embedded && (
+                        <div className="cell-sub">
+                          {s.has_account
+                            ? s.invited_at
+                              ? `Asked to sign in their account ${timeAgo(s.last_invited_at || s.invited_at)}`
+                              : 'Signs in their account when it is their turn'
+                            : s.invited_at
+                              ? `Link emailed ${timeAgo(s.last_invited_at || s.invited_at)}`
+                              : 'Link is emailed when it is their turn'}
+                          {s.link_opened_at ? ` · opened ${timeAgo(s.link_opened_at)}` : ''}
+                        </div>
+                      )}
+                      {s.is_embedded && s.has_signing_link && caps.can_remind && !['SIGNED', 'APPROVED', 'DECLINED'].includes(s.action_status) && (
+                        <div className="signer-link-tools">
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyLink(s)} disabled={Boolean(busy)}>
+                            Copy link
+                          </button>
+                          {s.invited_at && (
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => resendLink(s)} disabled={Boolean(busy)}>
+                              {s.has_account ? 'Remind' : 'Resend link'}
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td>{formatDate(s.viewed_at)}</td>
                     <td>{formatDate(s.signed_at || s.declined_at)}</td>

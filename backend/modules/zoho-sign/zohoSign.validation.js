@@ -33,8 +33,10 @@ export const signerSchema = z
     designation: trimmed(150).optional(),
     signing_order: z.coerce.number().int().min(1).max(MAX_SIGNERS),
     action_type: z.enum(ACTION_TYPES),
-    verification_type: z.enum(VERIFICATION_TYPES).default('EMAIL'),
-    signing_method: z.enum(SIGNING_METHODS).default('STANDARD'),
+    /** Omitted: NONE when signers sign on this website (they are already identified), else EMAIL. */
+    verification_type: z.enum(VERIFICATION_TYPES).optional(),
+    /** Omitted: the server default (ZOHO_SIGN_AADHAAR_DEFAULT) applies to signers. */
+    signing_method: z.enum(SIGNING_METHODS).optional(),
     /** Plain text in the request; encrypted before it is stored. Omit to keep the stored code. */
     verification_code: z.string().trim().min(4).max(32).optional().or(z.literal('').transform(() => undefined)),
     private_notes: trimmed(1000).optional(),

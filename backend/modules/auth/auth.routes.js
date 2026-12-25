@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import { config } from '../../config/index.js';
 import { permissionsFor } from '../../config/permissions.js';
 import { authenticate, clearSession, issueSession } from '../../middleware/auth.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
@@ -33,7 +34,12 @@ authRouter.post('/login', loginLimiter, validate(loginSchema), async (req, res) 
   if (!user || !ok || !user.is_active) throw unauthorized('Incorrect email or password');
   await User.touchLogin(user.id);
   issueSession(res, user);
-  res.json({ data: { ...User.toPublic(user), permissions: permissionsFor(user.role) } });
+  res.json({ data: { ...User.toPublic(user), permissions: permissionsFor(user.role), app_name: config.appName } });
+});
+
+/** Public: the platform name for the login page. */
+authRouter.get('/app', (_req, res) => {
+  res.json({ data: { app_name: config.appName } });
 });
 
 authRouter.post('/logout', (_req, res) => {
@@ -42,5 +48,5 @@ authRouter.post('/logout', (_req, res) => {
 });
 
 authRouter.get('/me', authenticate, (req, res) => {
-  res.json({ data: { ...req.user, permissions: permissionsFor(req.user.role) } });
+  res.json({ data: { ...req.user, permissions: permissionsFor(req.user.role), app_name: config.appName } });
 });

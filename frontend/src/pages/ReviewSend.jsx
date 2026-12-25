@@ -128,6 +128,13 @@ export function ReviewSend() {
           </Link>
         </div>
         <p className="muted small">{settings.is_sequential ? 'Sequential: each recipient acts after the previous one.' : 'Parallel: all recipients receive the document at once.'}</p>
+        {zoho?.embedded_signing && document.signers.some((s) => s.action_type === 'SIGN') && (
+          <Alert tone={zoho.email_configured ? 'info' : 'danger'} title={zoho.email_configured ? 'Signers sign on this website' : 'Email is not set up'}>
+            {zoho.email_configured
+              ? 'Each signer gets an email from you with a personal link, and signs on this site. Zoho does not email them. Approvers and viewers still receive Zoho emails.'
+              : 'Signers receive their signing link by email, so SMTP must be configured on the server before you can send.'}
+          </Alert>
+        )}
         <ol className="review-signers">
           {document.signers.map((s) => {
             const own = fieldCount(s.id);

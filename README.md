@@ -65,7 +65,9 @@ To check the SMTP settings for owner notification emails, run `npm run email:tes
    - Select the document and recipient events.
    - Enable the **HMAC signature** and set the same secret in `ZOHO_SIGN_WEBHOOK_SECRET`.
    - Without webhooks, the scheduler still syncs in-flight documents every `ZOHO_SIGN_SYNC_INTERVAL_SECONDS` (default 300).
-6. **Aadhaar eSign (optional, India only).** On the Recipients page each signer can be set to *Aadhaar eSign*. The signer then signs with an OTP sent to their Aadhaar-linked mobile, through Zoho's eMudhra integration. This needs a paid Zoho Sign account in the India data centre (`ZOHO_SIGN_DATA_CENTER=in`), and an admin must turn on Aadhaar eSign in Zoho Sign > Settings > Integrations. Each Aadhaar signature costs 2 credits. Set `ZOHO_SIGN_REQUIRE_AADHAAR=true` to make it mandatory for every signer.
+6. **Aadhaar eSign (optional, India only).** On the Recipients page each signer can be set to *Aadhaar eSign*. The signer then signs with an OTP sent to their Aadhaar-linked mobile, through Zoho's eMudhra integration. This needs a paid Zoho Sign account in the India data centre (`ZOHO_SIGN_DATA_CENTER=in`), and an admin must turn on Aadhaar eSign in Zoho Sign > Settings > Integrations. Each Aadhaar signature costs 2 credits. Set `ZOHO_SIGN_AADHAAR_DEFAULT=true` to preselect it for every new signer (the sender can still change it), or `ZOHO_SIGN_REQUIRE_AADHAAR=true` to make it mandatory.
+7. **Signing on your own website (optional).** Set `ZOHO_SIGN_EMBEDDED_SIGNING=true` (and SMTP). Signers then get an email from you, not Zoho, with a personal link to `/sign` on your domain, and sign there. Zoho's signing screen is shown inside your page through Zoho's embedded signing. Set `APP_NAME` to the name signers should see. Approvers and viewers still receive Zoho's own emails, because Zoho embeds only signers.
+8. **Signing inside people's accounts (for a platform where everyone logs in).** Administrators add people on the **People** page. A person with the *Employee* role can only log in to **My documents**, where they see what has been sent to their email address and sign it inside the platform (this needs `ZOHO_SIGN_EMBEDDED_SIGNING=true`). When it is their turn they get an in-app notification and, if SMTP is set, an email asking them to log in: that email carries no link that works without logging in. Recipients without an account still get a personal link, so SMTP is needed only for them. Senders can pick colleagues by name on the Recipients page. Signing is matched on email address, so each account's email must belong to that person.
 
 ## How it works
 
@@ -123,11 +125,12 @@ Upload ─► Recipients ─► Fields ─► Review & send
 - The session cookie is httpOnly and SameSite=Lax, a CSRF header is required, login is rate limited, and helmet sets security headers including CSP.
 - Signed files are write-once and read-only on disk, and their SHA-256 is re-verified on every download. Completed documents cannot be edited or deleted.
 - Duplicate submissions are blocked by an atomic status transition. Zoho create and submit calls are never auto-retried.
+- My documents shows a user only the recipient rows that match their own email; any other id returns 404. An employee account has no document permissions. Switching an account off ends its access on the next request.
 
 ## Tests
 
 ```bash
-cd backend && npm test        # 30 unit + 24 integration tests (needs the docker MySQL)
+cd backend && npm test        # 85 unit and integration tests (integration tests need the docker MySQL)
 ```
 
 ## Before going to production

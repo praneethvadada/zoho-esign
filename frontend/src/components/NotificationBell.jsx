@@ -42,7 +42,9 @@ export function NotificationBell() {
     setOpen(false);
     if (!item.is_read) await api.post(`/notifications/${item.id}/read`).catch(() => {});
     load();
-    if (item.document_id) navigate(`/documents/${item.document_id}`);
+    // A request to sign goes to My documents (the recipient may not be able to open the document itself).
+    if (item.type === 'signature_requested') navigate('/my-documents');
+    else if (item.document_id) navigate(`/documents/${item.document_id}`);
   }
 
   async function markAll() {

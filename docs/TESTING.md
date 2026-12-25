@@ -38,6 +38,8 @@ The integration suite drops and recreates its own `zoho_esign_test` database.
 | API failures | 503 on reads retried with backoff. A failed submit marks the document `failed` with Zoho's message, and the retry deletes the stale Zoho draft. A failed create is **not** retried (no duplicate envelopes). |
 | Dashboard | Stats per user. Filters, search by recipient email, sorting, pagination. Sort-column injection rejected. |
 | Audit | Full activity trail recorded. |
+| Signing on this website | Signers marked embedded; redirect pages set; personal links emailed in turn; tokens never exposed; reminders; outcome after completion (`embedded.test.js`). |
+| Signing inside accounts | Admin-only People API; employees have no document access; works with no SMTP for account holders, refused for signers without one; in-app notification in turn; only your own signing can be opened; refresh after signing; signed copy for recipients only; switching off ends access (`platform.test.js`). |
 
 ### UI walkthrough (headless Chrome)
 
@@ -78,9 +80,26 @@ The mock proves our side of the contract. These checks prove Zoho's side, and **
 | 13 | Recall and remind | Recall an in-progress document. Remind on another | Recall: recipients' links stop working. Remind: recipients get an email. |
 | 14 | Verification methods | One signer each with Email, SMS and Offline verification | Zoho asks for the corresponding code. |
 | 14a | Aadhaar eSign | India data-centre account, Aadhaar eSign turned on by an admin in Zoho Sign > Settings > Integrations. Choose **Aadhaar eSign** for one signer, or set `ZOHO_SIGN_REQUIRE_AADHAAR=true` | The signer can't finish with a normal signature. They're sent to eMudhra, enter their Aadhaar number or VID and the OTP sent to their Aadhaar-linked mobile. The signed PDF shows a certificate in their name under signature properties. 2 credits per Aadhaar signature. Check `zoho_last_response` for `allowed_cloud_provider_ids` to confirm Zoho kept the setting. |
+| 14b | Signing on this website | `ZOHO_SIGN_EMBEDDED_SIGNING=true`, SMTP set, `APP_NAME` set. Send to two signers in sequence (use your own addresses) | Zoho sends the signers nothing. Signer 1 gets your email with "Review and sign". The link opens `/sign#…` on your domain and Zoho's signing screen appears inside the page. With Aadhaar, check whether eMudhra's step works inside the frame. If not, use "Open it in this window". After signing, the page says "Thank you" and signer 2 gets their email. Check whether Zoho still emails a completed copy to embedded signers: the docs don't say. |
+| 14c | Signing inside accounts (HR platform) | See "Testing as an HR platform" below | Employees sign from My documents without leaving the platform. |
 | 15 | API failure | Temporarily set a wrong `ZOHO_SIGN_API_BASE_URL` and send | Document becomes `failed` with a clear error. After fixing it, a resend works. |
 
 ⚠ marks behaviour the Zoho documentation does not fully specify. See section 2 of `docs/IMPLEMENTATION_PLAN.md`. The code isolates each assumption so a sandbox finding is a one-line change.
+
+### Testing as an HR platform
+
+Everyone logs in, and signing happens inside the platform. Needs `ZOHO_SIGN_EMBEDDED_SIGNING=true`. SMTP is optional when every signer has an account. Use three browsers, or one normal window plus private windows, so that three people are logged in at once.
+
+1. **Admin › People.** Add *Asha* and *Ravi* as **Employee**, using email addresses you can check. Copy each first password from the green box: it is shown once.
+2. **Admin or a Sender › Upload document.** On Recipients, type *Asha* and pick her (her email fills in, with "Has an account here"). Add Ravi as signer 2, keep the order sequential and leave **Aadhaar eSign** on for Asha. Place a signature field for each, then **Send**.
+3. **Asha logs in** (private window). She lands on **My documents**, with no dashboard and no other documents, a red count on the bell and "1" beside My documents. **Review and sign** opens the signing screen inside the page. She signs with the Aadhaar OTP, and the page says "Thank you. Your signature … has been recorded."
+4. **Ravi logs in.** His notification "Please sign …" has arrived, and the document is waiting for him. Before Asha signed it showed "Others sign first".
+5. **The sender** opens the document's Recipients tab, which shows "Asked to sign in their account" and when each person opened it. **Remind** sends a fresh notification.
+6. **After Ravi signs**, both employees see **Completed** and a **Signed copy** button.
+7. **Checks.**
+   - An employee who opens `/completed` or `/documents/1` is sent back to My documents.
+   - Switching Asha off on the People page logs her out at her next click.
+   - Nothing an employee sees mentions Zoho, except Zoho's own signing screen inside the frame and eMudhra's Aadhaar page.
 
 ### Test vs production documents
 

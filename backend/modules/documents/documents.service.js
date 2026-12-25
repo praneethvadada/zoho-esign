@@ -87,6 +87,25 @@ function assertEditable(document) {
   }
 }
 
+/**
+ * Signing method actually stored: only signers can use Aadhaar; "required" forces
+ * it whatever the client sent; otherwise an omitted value takes the server default.
+ */
+export function resolveSigningMethod(s, cfg = zohoSignConfig) {
+  if (s.action_type !== 'SIGN') return 'STANDARD';
+  if (cfg.requireAadhaar) return 'AADHAAR';
+  return s.signing_method ?? (cfg.aadhaarDefault ? 'AADHAAR' : 'STANDARD');
+}
+
+/**
+ * Verification actually stored when the client sends none. Signers on this
+ * website are already identified (their login or personal link), and the
+ * provider's email/SMS codes would arrive under its own brand.
+ */
+export function resolveVerificationType(s, cfg = zohoSignConfig) {
+  return s.verification_type ?? (cfg.embeddedSigning ? 'NONE' : 'EMAIL');
+}
+
 /** Sequential: renumber 1..n in the requested order. Parallel: everyone gets order 1. */
 export function normaliseSigningOrder(signers, isSequential) {
   if (!isSequential) return signers.map((s) => ({ ...s, signing_order: 1 }));
@@ -108,8 +127,8 @@ export async function replaceSigners({ document, payload, user, ip }) {
   }
   const ordered = normaliseSigningOrder(payload.signers, payload.is_sequential).map((s) => ({
     ...s,
-    // Aadhaar-only deployments: every signer uses Aadhaar eSign whatever the client sent.
-    signing_method: s.action_type === 'SIGN' && zohoSignConfig.requireAadhaar ? 'AADHAAR' : s.signing_method,
+    signing_method: resolveSigningMethod(s),
+    verification_type: resolveVerificationType(s),
     verification_code_encrypted: s.verification_type === 'OFFLINE' && s.verification_code ? encrypt(s.verification_code) : null,
   }));
   await withTransaction(async (conn) => {
@@ -177,8 +196,8 @@ export async function softDelete({ document, user, ip }) {
   });
 }
 
-/** Signers as returned to the browser: never includes the encrypted verification code. */
+/** Signers as returned to the browser: never includes the verification code or signing-link token. */
 export function publicSigner(s) {
-  const { verification_code_encrypted: code, ...rest } = s;
-  return { ...rest, has_verification_code: Boolean(code) };
+  const { verification_code_encrypted: code, signing_token_hash: tokenHash, signing_token_encrypted: _token, ...rest } = s;
+  return { ...rest, is_embedded: Boolean(s.is_embedded), has_verification_code: Boolean(code), has_signing_link: Boolean(tokenHash) };
 }

@@ -6,7 +6,7 @@ process.env.NODE_ENV = 'test';
 process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
 process.env.ZOHO_SIGN_WEBHOOK_SECRET = 'unit-secret';
 
-let cryptoSvc, webhook, constants, validation, fileType, docService, zohoConfig, permissions, zohoService;
+let cryptoSvc, webhook, constants, validation, fileType, docService, zohoConfig, permissions, zohoService, links;
 
 before(async () => {
   cryptoSvc = await import('../services/crypto.service.js');
@@ -18,6 +18,7 @@ before(async () => {
   zohoConfig = await import('../config/zohoSign.config.js');
   permissions = await import('../config/permissions.js');
   zohoService = await import('../modules/zoho-sign/zohoSign.service.js');
+  links = await import('../modules/signing/signingLinks.service.js');
 });
 
 describe('crypto.service', () => {
@@ -245,9 +246,16 @@ describe('Aadhaar eSign', () => {
     for (const a of actions.slice(1)) assert.equal('allowed_cloud_provider_ids' in a, false);
   });
 
-  test('the schema defaults to STANDARD and allows Aadhaar only for signers', () => {
+  test('the schema allows Aadhaar only for signers; the stored method follows required/default settings', () => {
     const base = { recipient_name: 'A', recipient_email: 'a@x.com', signing_order: 1 };
-    assert.equal(validation.signerSchema.parse({ ...base, action_type: 'SIGN' }).signing_method, 'STANDARD');
+    assert.equal(validation.signerSchema.parse({ ...base, action_type: 'SIGN' }).signing_method, undefined);
+    const resolve = docService.resolveSigningMethod;
+    const sign = (signing_method) => ({ action_type: 'SIGN', signing_method });
+    assert.equal(resolve(sign(undefined), { requireAadhaar: false, aadhaarDefault: false }), 'STANDARD');
+    assert.equal(resolve(sign(undefined), { requireAadhaar: false, aadhaarDefault: true }), 'AADHAAR');
+    assert.equal(resolve(sign('STANDARD'), { requireAadhaar: false, aadhaarDefault: true }), 'STANDARD', 'the sender can opt out per signer');
+    assert.equal(resolve(sign('STANDARD'), { requireAadhaar: true, aadhaarDefault: false }), 'AADHAAR', 'required overrides the sender');
+    assert.equal(resolve({ action_type: 'APPROVER', signing_method: undefined }, { requireAadhaar: true, aadhaarDefault: true }), 'STANDARD');
     assert.equal(validation.signerSchema.safeParse({ ...base, action_type: 'SIGN', signing_method: 'AADHAAR' }).success, true);
     const approver = validation.signerSchema.safeParse({ ...base, action_type: 'APPROVER', signing_method: 'AADHAAR' });
     assert.equal(approver.success, false);
@@ -271,6 +279,80 @@ describe('Aadhaar eSign', () => {
       requireAadhaar: true,
     });
     assert.deepEqual(problems.map((p) => p.message), ['S2: Aadhaar eSign is required for every signer']);
+  });
+});
+
+describe('signing on this website (embedded)', () => {
+  const doc = (extra = {}) => ({ id: 1, document_status: 'awaiting_signature', is_sequential: 1, ...extra });
+  const s = (id, order, action_type = 'SIGN', extra = {}) => ({ id, signing_order: order, action_type, action_status: 'UNOPENED', is_embedded: action_type === 'SIGN' ? 1 : 0, ...extra });
+
+  test('only signers are marked is_embedded, and only when embedded signing is on', () => {
+    const signers = [
+      { ...s(1, 1), recipient_name: 'A', recipient_email: 'a@x.com', verification_type: 'NONE' },
+      { ...s(2, 2, 'APPROVER'), recipient_name: 'B', recipient_email: 'b@x.com', verification_type: 'NONE' },
+      { ...s(3, 3, 'VIEW'), recipient_name: 'C', recipient_email: 'c@x.com', verification_type: 'NONE' },
+    ];
+    const on = zohoService.buildActions(signers, { isSequential: true, embedded: true });
+    assert.deepEqual(on.map((a) => a.is_embedded), [true, undefined, undefined]);
+    const off = zohoService.buildActions(signers, { isSequential: true });
+    assert.ok(off.every((a) => !('is_embedded' in a)));
+  });
+
+  test('sequential: only the lowest open order may sign; approvers block, viewers do not', () => {
+    const signers = [s(1, 1, 'VIEW'), s(2, 2), s(3, 3, 'APPROVER'), s(4, 4)];
+    assert.equal(links.signerState(doc(), signers, signers[1]), 'ready');
+    assert.equal(links.signerState(doc(), signers, signers[3]), 'waiting');
+    assert.equal(links.isSignersTurn(doc(), signers, signers[1]), true);
+    assert.equal(links.isSignersTurn(doc(), signers, signers[3]), false);
+    signers[1].action_status = 'SIGNED';
+    assert.equal(links.signerState(doc({ document_status: 'partially_signed' }), signers, signers[1]), 'signed');
+    assert.equal(links.isSignersTurn(doc(), signers, signers[3]), false, 'the approver (order 3) is still pending');
+    signers[2].action_status = 'APPROVED';
+    assert.equal(links.isSignersTurn(doc(), signers, signers[3]), true);
+  });
+
+  test('parallel: every open signer may sign at once; finished documents are never ready', () => {
+    const signers = [s(1, 1), s(2, 1)];
+    const parallel = doc({ is_sequential: 0 });
+    assert.deepEqual(signers.map((x) => links.signerState(parallel, signers, x)), ['ready', 'ready']);
+    for (const status of ['completed', 'declined', 'expired', 'recalled']) {
+      assert.equal(links.signerState(doc({ document_status: status }), signers, signers[0]), status);
+    }
+    assert.equal(links.signerState(doc({ document_status: 'draft' }), signers, signers[0]), 'unavailable');
+    assert.equal(links.signerState(doc(), [{ ...signers[0], action_status: 'DECLINED' }], { ...signers[0], action_status: 'DECLINED' }), 'declined');
+  });
+
+  test('tokens are 43-char base64url, stored only as hash + ciphertext; links use the URL fragment', () => {
+    const { token, tokenHash, tokenEncrypted } = links.newSigningToken();
+    assert.match(token, links.SIGNING_TOKEN_PATTERN);
+    assert.equal(tokenHash, links.hashSigningToken(token));
+    assert.ok(!tokenEncrypted.includes(token));
+    assert.equal(cryptoSvc.decrypt(tokenEncrypted), token);
+    assert.match(links.signingLinkFor(token), new RegExp(`/sign#${token}$`));
+    const pages = links.redirectPages();
+    assert.deepEqual(Object.keys(pages), ['sign_success', 'sign_completed', 'sign_declined', 'sign_later']);
+    assert.match(pages.sign_declined, /\/sign\/complete\?result=declined$/);
+  });
+
+  test('My documents: recipients who act through the provider\'s email show as by_email', () => {
+    const doc = { document_status: 'awaiting_signature', is_sequential: 0 };
+    const signers = [s(1, 1), s(2, 1, 'APPROVER'), { ...s(3, 1), is_embedded: 0 }, s(4, 1, 'SIGN', { action_status: 'SIGNED' })];
+    assert.deepEqual(signers.map((x) => links.recipientState(doc, signers, x)), ['ready', 'by_email', 'by_email', 'signed']);
+    assert.equal(links.recipientState({ ...doc, document_status: 'completed' }, signers, signers[1]), 'completed');
+    assert.match(links.myDocumentsLink(42), /\/my-documents\?open=42$/);
+  });
+
+  test('the email check only applies when someone signs on this website', async () => {
+    assert.deepEqual(await links.embeddedSigningProblems({ enabled: false, signers: [s(1, 1)] }), []);
+    assert.deepEqual(await links.embeddedSigningProblems({ enabled: true, signers: [s(1, 1, 'VIEW')] }), []);
+  });
+});
+
+describe('verification default', () => {
+  test('none when signing on this website, an email code otherwise; an explicit choice always wins', () => {
+    assert.equal(docService.resolveVerificationType({}, { embeddedSigning: true }), 'NONE');
+    assert.equal(docService.resolveVerificationType({}, { embeddedSigning: false }), 'EMAIL');
+    assert.equal(docService.resolveVerificationType({ verification_type: 'SMS' }, { embeddedSigning: true }), 'SMS');
   });
 });
 
