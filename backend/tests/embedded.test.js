@@ -147,7 +147,7 @@ describe('signing on this website', { skip: hasDb ? false : 'MySQL not reachable
     assert.equal(session.headers.get('cache-control'), 'no-store');
     const call = ctx.zoho.state.lastCall('POST', /\/embedtoken$/);
     assert.equal(call.query.get('host'), FRONTEND);
-    assert.equal(call.form.get('host'), FRONTEND);
+    assert.equal(call.form?.get('host') ?? null, null, 'Zoho rejects host sent in both the query and the body');
 
     const [[s]] = await ctx.pool.query('SELECT link_opened_at FROM document_signers WHERE id = ?', [signers[0].id]);
     assert.ok(s.link_opened_at);

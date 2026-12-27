@@ -104,15 +104,14 @@ export async function submitRequest(requestId, { documentId, actions }) {
 /**
  * POST /requests/{id}/actions/{action_id}/embedtoken: a one-time signing URL for
  * an embedded recipient, valid for two minutes. "host" is the origin of the page
- * that shows it. Zoho's docs pass host both in the query string and as a form
- * field in different samples, so both are sent. Retrying only mints another URL.
+ * that shows it. Send it only once: Zoho counts the query string and form body
+ * together and rejects a repeated host. Retrying only mints another URL.
  */
 export async function getEmbeddedSignUrl(requestId, actionId, host) {
   const data = await zohoRequest('requests.embedtoken', {
     method: 'POST',
     path: `/requests/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(actionId)}/embedtoken`,
     query: { host },
-    form: { host },
     idempotent: true,
   });
   const signUrl = data?.sign_url;
