@@ -7,12 +7,12 @@ import { formatDate } from '../lib/format.js';
 
 /** People: who can log in to this platform, and what they may do. Administrators only. */
 const ROLES = [
-  { value: 'employee', label: 'Employee', hint: 'Signs the documents sent to them' },
-  { value: 'sender', label: 'Sender (HR)', hint: 'Sends documents for signature and signs their own' },
-  { value: 'viewer', label: 'Viewer', hint: 'Reads every document (audit), changes nothing' },
-  { value: 'admin', label: 'Administrator', hint: 'Everything, including people and settings' },
+  { value: 'hr', label: 'HR', hint: 'Everything in HR: employees, documents, payroll and features' },
+  { value: 'admin', label: 'Administrator', hint: 'Everything, including accounts, Zoho Sign, email and the audit log' },
+  { value: 'employee', label: 'Employee', hint: 'Only signs documents. Add staff under Employees instead, so they get a full record.' },
 ];
-const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
+/** Roles from before TRIVON PEOPLE keep working for the accounts that have them, but are no longer given out. */
+const ROLE_LABEL = { ...Object.fromEntries(ROLES.map((r) => [r.value, r.label])), sender: 'Sender (earlier role)', viewer: 'Viewer (earlier role)' };
 
 /** A random 14-character password without look-alike characters. */
 function generatePassword() {
@@ -21,7 +21,7 @@ function generatePassword() {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
-const blank = () => ({ name: '', email: '', role: 'employee', password: generatePassword() });
+const blank = () => ({ name: '', email: '', role: 'hr', password: generatePassword() });
 
 export function People() {
   const { user } = useAuth();
@@ -99,8 +99,8 @@ export function People() {
     <div className="page">
       <div className="page-header">
         <div>
-          <h1>People</h1>
-          <p className="muted">Everyone who logs in to this platform. Employees see and sign the documents sent to their email address.</p>
+          <h1>User accounts</h1>
+          <p className="muted">Everyone who can sign in. Create HR and administrator accounts here; add staff under Employees.</p>
         </div>
       </div>
 
@@ -126,7 +126,7 @@ export function People() {
 
       <section className="card">
         <div className="card-header">
-          <h2>Add a person</h2>
+          <h2>Add an account</h2>
         </div>
         <form className="form-grid" onSubmit={add} noValidate>
           <label className={fieldClass('name')}>
@@ -211,6 +211,7 @@ export function People() {
                             disabled={busyId === p.id}
                             onChange={(e) => change(p, { role: e.target.value }, `${p.name} is now ${ROLE_LABEL[e.target.value]}`)}
                           >
+                            {!ROLES.some((r) => r.value === p.role) && <option value={p.role}>{ROLE_LABEL[p.role] ?? p.role}</option>}
                             {ROLES.map((r) => (
                               <option key={r.value} value={r.value}>
                                 {r.label}

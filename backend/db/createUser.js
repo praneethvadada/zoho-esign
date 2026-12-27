@@ -1,6 +1,6 @@
 /**
  * Create or update a user from the command line.
- *   npm run user:create -- --email a@b.com --name "Ann" --role sender --password '...'
+ *   npm run user:create -- --email a@b.com --name "Ann" --role hr --password '...'
  * If --password is omitted, a random one is generated and printed once.
  */
 import { parseArgs } from 'node:util';
@@ -26,7 +26,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     options: {
       email: { type: 'string' },
       name: { type: 'string' },
-      role: { type: 'string', default: 'sender' },
+      role: { type: 'string', default: 'hr' },
       password: { type: 'string' },
     },
   });

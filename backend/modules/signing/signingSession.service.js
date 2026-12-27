@@ -35,7 +35,7 @@ export async function startSigningSession({ document, signers, signer, actor, ip
   if (state !== 'ready') return { state };
   let signUrl;
   try {
-    signUrl = await ZohoSign.getEmbeddedSignUrl(document.zoho_request_id, signer.action_id, signingHost());
+    signUrl = await ZohoSign.getEmbeddedSignUrl(document.zoho_request_id, signer.action_id, signingHost(), document.zoho_environment);
   } catch (err) {
     logger.warn({ documentId: document.id, signerId: signer.id, err: err.message, zohoCode: err.zohoCode }, 'Could not create an embedded signing URL');
     await DocumentActivity.log({

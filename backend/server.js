@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { assertConfig, config } from './config/index.js';
 import { closePool, getPool } from './db/pool.js';
+import { startHrJobs, stopHrJobs } from './modules/hr/jobs.js';
 import { startScheduler, stopScheduler } from './modules/zoho-sign/zohoSign.sync.js';
 import { logger } from './utils/logger.js';
 
@@ -12,17 +13,19 @@ async function main() {
   const server = app.listen(config.port, config.host, () => {
     logger.info(
       { host: config.host, port: config.port, env: config.nodeEnv, zohoEnvironment: config.zohoSign.environment, dataCenter: config.zohoSign.dataCenter },
-      `Document signing API listening on ${config.appBaseUrl}`,
+      `${config.appName} listening on ${config.appBaseUrl}`,
     );
     if (config.zohoSign.environment === 'sandbox') {
       logger.warn('Zoho Sign SANDBOX mode: documents are test documents and are not legally binding.');
     }
   });
   startScheduler();
+  startHrJobs();
 
   const shutdown = (signal) => {
     logger.info({ signal }, 'Shutting down');
     stopScheduler();
+    stopHrJobs();
     server.close(async () => {
       await closePool();
       process.exit(0);

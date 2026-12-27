@@ -9,7 +9,7 @@
  *   which would risk duplicate envelopes.
  * - Normalises Zoho's {code, status, message} error envelope into ZohoApiError.
  */
-import { zohoSignConfig } from '../../config/zohoSign.config.js';
+import { apiBaseUrl, zohoSignConfig } from '../../config/zohoSign.config.js';
 import { ZohoApiError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { getAccessToken, invalidate } from './zohoSign.auth.js';
@@ -46,6 +46,7 @@ function buildBody({ form, multipart, json }) {
  * @param {() => FormData} [opts.multipartFactory]
  * @param {boolean} [opts.idempotent] allow retries on 429/5xx/network errors (defaults to GET only)
  * @param {'json'|'binary'} [opts.responseType]
+ * @param {'sandbox'|'production'} [opts.environment] where the document was sent; defaults to the current setting
  */
 export async function zohoRequest(operation, opts) {
   const { method = 'GET', path, query, responseType = 'json' } = opts;
@@ -54,8 +55,8 @@ export async function zohoRequest(operation, opts) {
   let refreshedAfter401 = false;
 
   for (let attempt = 0; ; attempt++) {
-    const { accessToken, apiBase } = await getAccessToken({ forceRefresh: false });
-    const url = new URL(`${apiBase}${path}`);
+    const { accessToken, dataCenter } = await getAccessToken({ forceRefresh: false });
+    const url = new URL(`${apiBaseUrl(dataCenter, opts.environment ?? undefined)}${path}`);
     for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const { body, headers } = buildBody({
       form: opts.form,

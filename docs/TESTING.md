@@ -7,12 +7,20 @@ docker compose up -d mysql     # from the repository root (MySQL 8.4 on 127.0.0.
 cd backend && npm test
 ```
 
+121 tests in seven files. Email goes to a mock mail server and signing to a mock Zoho server, so nothing leaves the machine.
+
+**Check that the summary says `skipped 0`.** Tests that need MySQL skip themselves when they cannot connect. If they skip although MySQL is running, set `TEST_DB_SOCKET` to its socket file: over TCP, MySQL 8 can refuse the first login after a restart.
+
 | Suite | File | Needs | Covers |
 |---|---|---|---|
-| Unit (30 tests) | `tests/unit.test.js` | nothing | AES-GCM encryption and tamper detection, password hashing, webhook HMAC (valid, wrong, hex, re-serialised body, missing secret), status mapping, field mapping (grouped format, page_no, rounding), send-readiness validation, signer schemas, signing-order normalisation, file sniffing, data-centre URLs, permissions |
-| Integration (24 tests) | `tests/integration.test.js` | MySQL | The real Express app and MySQL against a **mock Zoho server** (`tests/helpers/mockZoho.js`) that implements Accounts OAuth and the Sign endpoints with documented request and response shapes |
+| Unit (42 tests) | `tests/unit.test.js` | nothing | AES-GCM encryption and tamper detection, password hashing, webhook HMAC (valid, wrong, hex, re-serialised body, missing secret), status mapping, field mapping (grouped format, page_no, rounding), send-readiness validation, signer schemas, signing-order normalisation, file sniffing, data-centre URLs, permissions |
+| Integration (25 tests) | `tests/integration.test.js` | MySQL | The real Express app and MySQL against a **mock Zoho server** (`tests/helpers/mockZoho.js`) that implements Accounts OAuth and the Sign endpoints with documented request and response shapes |
+| Signing on this site (10), accounts (8) | `tests/embedded.test.js`, `tests/platform.test.js` | MySQL | Signing pages and links; signing inside accounts |
+| HR units (11) | `tests/hr.unit.test.js` | nothing | Pay calculation, template conditions and placeholders, signature positions on the page |
+| HR acceptance (10) | `tests/hr.acceptance.test.js` | MySQL | The ten acceptance scenarios, start to finish |
+| HR modules (15) | `tests/hr.modules.test.js` | MySQL | Privacy between people, private files, attendance locks, leave, payroll, documents, exits, reports, features off, reminders without duplicates, migration down and up |
 
-The integration suite drops and recreates its own `zoho_esign_test` database.
+Each file that needs MySQL drops and recreates its own test database (`zoho_esign_test` for the integration suite).
 
 - Point it at another MySQL with `TEST_DB_HOST`, `TEST_DB_PORT` (or `TEST_DB_SOCKET` for a Unix socket), `TEST_DB_USER` and `TEST_DB_PASSWORD`.
 - Set `SKIP_DB_TESTS=1` to skip it.
@@ -44,6 +52,10 @@ The integration suite drops and recreates its own `zoho_esign_test` database.
 ### UI walkthrough (headless Chrome)
 
 During development the built frontend was driven end to end with Puppeteer against the mock Zoho server: login, upload, three recipients, placing and dragging fields on a rendered 2-page PDF, review, send, a signing webhook, a completion webhook, then the details, activity, preview, dashboard, completed, settings, notifications and mobile views. No page errors, console errors or 5xx responses occurred. The payload received by the mock Zoho server had the expected grouped fields with `page_no: 1` for the second page.
+
+The TRIVON PEOPLE screens were checked the same way. Every menu page was opened as administrator, HR, manager and employee, at desktop and phone width, and every button and dialog was used. A second run went through the real forms: signing in with an emailed code, adding an employee, sending an offer letter, completing a profile, timesheet, leave, approvals, attendance, and switching a feature off and on.
+
+These browser scripts are not part of the repository. `npm test` covers the API behind the screens, not the screens.
 
 ## 2. Manual testing against the Zoho Sign sandbox
 
@@ -100,6 +112,15 @@ Everyone logs in, and signing happens inside the platform. Needs `ZOHO_SIGN_EMBE
    - An employee who opens `/completed` or `/documents/1` is sent back to My documents.
    - Switching Asha off on the People page logs her out at her next click.
    - Nothing an employee sees mentions Zoho, except Zoho's own signing screen inside the frame and eMudhra's Aadhaar page.
+
+### TRIVON PEOPLE before real use
+
+- [ ] A sign-in code arrives from the HR address, in the inbox and not in spam, on Gmail and one other provider.
+- [ ] An invitation, a leave decision and an announcement arrive.
+- [ ] An offer letter is signed by the company and then the employee in the Zoho sandbox. The signatures sit on the signature lines, and the signed copy appears under **My documents**.
+- [ ] One past month of payroll, for a few real people, matches your accountant's figures to the rupee.
+- [ ] A lawyer has reviewed the templates and clauses.
+- [ ] A backup has been restored on another machine, and a bank account number is readable there.
 
 ### Test vs production documents
 

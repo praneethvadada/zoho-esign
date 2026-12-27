@@ -176,7 +176,7 @@ describe('signing inside your account', { skip: hasDb ? false : 'MySQL not reach
   test('switching an account off ends access at once', async () => {
     assert.equal((await ctx.api('admin', 'PATCH', `/api/users/${asha.id}`, { json: { is_active: false } })).status, 200);
     assert.equal((await me('asha', 'GET')).status, 401);
-    const reset = await ctx.api('admin', 'PATCH', `/api/users/${ravi.id}`, { json: { role: 'sender', password: 'another-long-password' } });
-    assert.equal(reset.body.data.role, 'sender');
+    const reset = await ctx.api('admin', 'PATCH', `/api/users/${ravi.id}`, { json: { role: 'hr', password: 'another-long-password' } });
+    assert.equal(reset.body.data.role, 'hr');
   });
 });

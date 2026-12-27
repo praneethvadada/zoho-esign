@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import mysql from 'mysql2/promise';
 import { config } from '../config/index.js';
+import { seedDefaults } from './defaults.js';
 import { closePool, getPool, serverOptions } from './pool.js';
 
 const migrationsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
@@ -49,6 +50,7 @@ export async function migrateUp({ log = console.log } = {}) {
     await pool.query('INSERT INTO schema_migrations (version) VALUES (?)', [migration.version]);
   }
   if (!pending.length) log('No pending migrations');
+  await seedDefaults(); // adds only what is missing
   return pending.map((m) => m.version);
 }
 

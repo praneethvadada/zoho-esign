@@ -24,7 +24,7 @@ export function ActivityPage() {
   return (
     <div className="page page-narrow">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/">Documents</Link> <span aria-hidden="true">/</span> <Link to={`/documents/${id}`}>#{id}</Link> <span aria-hidden="true">/</span> <span>Activity</span>
+        <Link to="/signing">Documents</Link> <span aria-hidden="true">/</span> <Link to={`/documents/${id}`}>#{id}</Link> <span aria-hidden="true">/</span> <span>Activity</span>
       </nav>
       <div className="page-header">
         <div>

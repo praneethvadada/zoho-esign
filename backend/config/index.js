@@ -30,7 +30,7 @@ export const config = Object.freeze({
   /** Public URL of this backend (used for the OAuth redirect and email links). */
   appBaseUrl,
   /** Name shown to signers on the signing pages and in emails sent to them. */
-  appName: (env.APP_NAME || 'Document Signing').trim(),
+  appName: (env.APP_NAME || 'TRIVON PEOPLE').trim(),
   /** Where the browser UI lives. Same as appBaseUrl when the backend serves the built frontend. */
   frontendUrl: (env.FRONTEND_URL || appBaseUrl).replace(/\/+$/, ''),
   /** Comma-separated origins allowed to call the API with credentials (dev only; prod is same-origin). */
@@ -67,8 +67,10 @@ export const config = Object.freeze({
     secure: bool(env.SMTP_SECURE, false),
     user: env.SMTP_USER || '',
     password: env.SMTP_PASSWORD || '',
-    from: env.SMTP_FROM || 'Document Signing <no-reply@localhost>',
+    from: env.MAIL_FROM_EMAIL ? `${(env.MAIL_FROM_NAME || env.APP_NAME || 'TRIVON PEOPLE').replace(/[<>"]/g, '')} <${env.MAIL_FROM_EMAIL}>` : env.SMTP_FROM || 'TRIVON PEOPLE <no-reply@localhost>',
   },
+  /** How often dated changes, reminders and email retries run. */
+  hrJobsIntervalSeconds: Math.max(30, int(env.HR_JOBS_INTERVAL_SECONDS, 300)),
   logLevel: env.LOG_LEVEL || (nodeEnv === 'test' ? 'silent' : 'info'),
   zohoSign: zohoSignConfig,
 });

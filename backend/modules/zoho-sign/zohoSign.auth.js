@@ -13,7 +13,6 @@
 import {
   accountsUrlFor,
   allowedAccountsHosts,
-  apiBaseUrl,
   dataCenterFromAccountsUrl,
   defaultAccountsUrl,
   isZohoClientConfigured,
@@ -135,7 +134,7 @@ async function refreshAccessToken(creds) {
 
 /**
  * Get a valid access token, refreshing if needed.
- * @returns {Promise<{accessToken:string, dataCenter:string, apiBase:string}>}
+ * @returns {Promise<{accessToken:string, dataCenter:string}>}
  */
 export async function getAccessToken({ forceRefresh = false } = {}) {
   if (!isZohoClientConfigured()) {
@@ -146,7 +145,7 @@ export async function getAccessToken({ forceRefresh = false } = {}) {
     throw new ZohoAuthError('Zoho Sign is not connected. An administrator must connect a Zoho account.', { reason: 'not_connected' });
   }
   const credentialKey = `${creds.source}:${creds.connectionId ?? 'env'}`;
-  const context = { dataCenter: creds.dataCenter, apiBase: apiBaseUrl(creds.dataCenter) };
+  const context = { dataCenter: creds.dataCenter };
 
   if (!forceRefresh && tokenCache && tokenCache.credentialKey === credentialKey && tokenCache.expiresAt - EXPIRY_SKEW_MS > Date.now()) {
     return { accessToken: tokenCache.accessToken, ...context };

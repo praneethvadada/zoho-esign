@@ -15,7 +15,7 @@ import { config } from '../config/index.js';
  * Swap this module for S3/GCS by keeping the same function signatures.
  */
 
-const AREAS = new Set(['originals', 'signed', 'certificates']);
+const AREAS = new Set(['originals', 'signed', 'certificates', 'people']);
 
 function root() {
   return config.storageDir;

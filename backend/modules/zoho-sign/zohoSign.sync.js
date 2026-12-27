@@ -17,6 +17,7 @@ import * as storage from '../../services/storage.service.js';
 import { logger } from '../../utils/logger.js';
 import { NOTIFICATION_TYPES, notifyOwner } from '../notifications/notification.service.js';
 import { inviteDueSigners, sendDueReminders } from '../signing/signingLinks.service.js';
+import { signingChanged } from '../signing/signingEvents.js';
 import { resolveCredentials } from './zohoSign.auth.js';
 import { fromZohoTime, mapRequestStatus, nextSigners, normaliseActionStatus } from './zohoSign.constants.js';
 import * as ZohoSign from './zohoSign.service.js';
@@ -205,6 +206,7 @@ export async function applyRequestDetails(documentId, details, { source }) {
 
   if (!outcome) return null;
   for (const n of notifications) await notifyOwner(outcome.document, n);
+  if (outcome.changed) await signingChanged(documentId, outcome.status);
   // Sequential embedded signing: once someone signs, email the link to whoever is next.
   if (outcome.document.signing_mode === 'embedded') {
     await inviteDueSigners(documentId).catch((err) => logger.error({ err, documentId }, 'Could not email signing links'));
@@ -232,7 +234,7 @@ export async function syncDocument(documentId, { source = 'scheduler', throwOnEr
     if (!document?.zoho_request_id || document.document_status === 'draft') return { skipped: true };
     let details;
     try {
-      details = await ZohoSign.getRequest(document.zoho_request_id);
+      details = await ZohoSign.getRequest(document.zoho_request_id, document.zoho_environment);
     } catch (err) {
       await recordSyncFailure(id, err);
       if (throwOnError) throw err;
@@ -276,7 +278,7 @@ export async function fetchCompletedFiles(documentId) {
 
     if (!document.signed_file_path) {
       try {
-        const file = await ZohoSign.downloadSignedDocument(document.zoho_request_id);
+        const file = await ZohoSign.downloadSignedDocument(document.zoho_request_id, document.zoho_environment);
         const isZip = looksLikeZip(file.buffer, file.contentType);
         const saved = await storage.save('signed', isZip ? '.zip' : '.pdf', file.buffer);
         await Document.update(id, { signed_file_path: saved.key, signed_file_sha256: saved.sha256, signed_mime_type: isZip ? 'application/zip' : 'application/pdf' });
@@ -290,7 +292,7 @@ export async function fetchCompletedFiles(documentId) {
 
     if (!document.certificate_file_path) {
       try {
-        const file = await ZohoSign.downloadCompletionCertificate(document.zoho_request_id);
+        const file = await ZohoSign.downloadCompletionCertificate(document.zoho_request_id, document.zoho_environment);
         const saved = await storage.save('certificates', '.pdf', file.buffer);
         await Document.update(id, { certificate_file_path: saved.key, certificate_file_sha256: saved.sha256 });
         await DocumentActivity.log({ documentId: id, type: 'certificate_stored', description: 'Completion certificate downloaded from Zoho Sign and stored', actor: { type: 'system' }, metadata: { sha256: saved.sha256, size: saved.size } });
@@ -315,7 +317,7 @@ export async function recoverStuckSending(documentId) {
 
   if (!document.zoho_request_id) return fail('Sending was interrupted before Zoho Sign received the document. Review and send again.');
   try {
-    const details = await ZohoSign.getRequest(document.zoho_request_id);
+    const details = await ZohoSign.getRequest(document.zoho_request_id, document.zoho_environment);
     if (String(details.request_status).toLowerCase() === 'draft') {
       return fail('Sending was interrupted before the request was submitted. Review and send again.');
     }

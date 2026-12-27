@@ -107,9 +107,10 @@ export async function submitRequest(requestId, { documentId, actions }) {
  * that shows it. Send it only once: Zoho counts the query string and form body
  * together and rejects a repeated host. Retrying only mints another URL.
  */
-export async function getEmbeddedSignUrl(requestId, actionId, host) {
+export async function getEmbeddedSignUrl(requestId, actionId, host, environment) {
   const data = await zohoRequest('requests.embedtoken', {
     method: 'POST',
+    environment,
     path: `/requests/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(actionId)}/embedtoken`,
     query: { host },
     idempotent: true,
@@ -122,28 +123,29 @@ export async function getEmbeddedSignUrl(requestId, actionId, host) {
 }
 
 /** GET /requests/{id}: authoritative status of a request and its recipients. */
-export async function getRequest(requestId) {
-  const data = await zohoRequest('requests.get', { method: 'GET', path: `/requests/${encodeURIComponent(requestId)}` });
+export async function getRequest(requestId, environment) {
+  const data = await zohoRequest('requests.get', { method: 'GET', environment, path: `/requests/${encodeURIComponent(requestId)}` });
   return requireRequests(data, 'requests.get');
 }
 
 /** POST /requests/{id}/remind: email pending recipients again. */
-export async function remindRecipients(requestId) {
-  return zohoRequest('requests.remind', { method: 'POST', path: `/requests/${encodeURIComponent(requestId)}/remind` });
+export async function remindRecipients(requestId, environment) {
+  return zohoRequest('requests.remind', { method: 'POST', environment, path: `/requests/${encodeURIComponent(requestId)}/remind` });
 }
 
 /** POST /requests/{id}/recall: cancel signing. Recipients can no longer view or sign. */
-export async function recallRequest(requestId) {
-  return zohoRequest('requests.recall', { method: 'POST', path: `/requests/${encodeURIComponent(requestId)}/recall` });
+export async function recallRequest(requestId, environment) {
+  return zohoRequest('requests.recall', { method: 'POST', environment, path: `/requests/${encodeURIComponent(requestId)}/recall` });
 }
 
 /** PUT /requests/{id}/delete: move a request to Zoho's trash (used to discard failed drafts). */
-export async function deleteRequest(requestId, { recallInProgress = false, reason } = {}) {
+export async function deleteRequest(requestId, { recallInProgress = false, reason, environment } = {}) {
   const form = {};
   if (recallInProgress) form.recall_inprogress = 'true';
   if (reason) form.reason = reason;
   return zohoRequest('requests.delete', {
     method: 'PUT',
+    environment,
     path: `/requests/${encodeURIComponent(requestId)}/delete`,
     form,
     idempotent: true,
@@ -151,9 +153,9 @@ export async function deleteRequest(requestId, { recallInProgress = false, reaso
 }
 
 /** GET /requests/{id}/pdf: the signed document (PDF, or ZIP for multi-file requests). */
-export async function downloadSignedDocument(requestId) {
+export async function downloadSignedDocument(requestId, environment) {
   const result = await zohoRequest('requests.pdf', {
-    method: 'GET',
+    method: 'GET', environment,
     path: `/requests/${encodeURIComponent(requestId)}/pdf`,
     responseType: 'binary',
   });
@@ -162,9 +164,9 @@ export async function downloadSignedDocument(requestId) {
 }
 
 /** GET /requests/{id}/completioncertificate: the audit certificate (PDF). */
-export async function downloadCompletionCertificate(requestId) {
+export async function downloadCompletionCertificate(requestId, environment) {
   const result = await zohoRequest('requests.certificate', {
-    method: 'GET',
+    method: 'GET', environment,
     path: `/requests/${encodeURIComponent(requestId)}/completioncertificate`,
     responseType: 'binary',
   });

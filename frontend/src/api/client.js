@@ -32,7 +32,7 @@ async function request(method, path, { json, form, signal } = {}) {
   const isJson = (res.headers.get('content-type') || '').includes('application/json');
   const data = isJson ? await res.json() : null;
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/auth/login')) window.dispatchEvent(new Event('auth:expired'));
+    if (res.status === 401 && !/^\/auth\/(login|otp)/.test(path)) window.dispatchEvent(new Event('auth:expired'));
     throw new ApiError(res.status, data);
   }
   return data;

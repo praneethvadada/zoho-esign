@@ -44,13 +44,15 @@ export async function activeEmails(emails) {
   return new Set(rows.map((r) => r.email));
 }
 
-export async function create({ name, email, role, passwordHash }) {
-  const result = await query('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)', [
+/** Passwordless accounts (email code only) store '!', which no password matches. */
+export async function create({ name, email, role, passwordHash = '!', isActive = true }, db) {
+  const result = await query('INSERT INTO users (name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?)', [
     name,
     String(email).toLowerCase(),
     passwordHash,
     role,
-  ]);
+    isActive ? 1 : 0,
+  ], db);
   return Number(result.insertId);
 }
 

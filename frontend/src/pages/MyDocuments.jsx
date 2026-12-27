@@ -5,6 +5,7 @@ import { Alert, EmptyState, Spinner } from '../components/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { formatDate } from '../lib/format.js';
+import { Card, Table, day, useLoad } from '../components/kit.jsx';
 import { MY_DOCUMENTS_CHANGED, rememberSigningReturn, useSigningFinished } from '../lib/signing.js';
 
 /**
@@ -261,6 +262,18 @@ export function MyDocuments() {
           </section>
         </>
       )}
+      {user.employee && <IssuedDocuments />}
     </div>
+  );
+}
+
+/** Letters, certificates and signed agreements HR has finished for this employee. */
+function IssuedDocuments() {
+  const from = useLoad('/hr/documents/mine');
+  if (!from.data) return null;
+  return (
+    <Card title="From HR">
+      <Table empty="No documents yet" rows={from.data} columns={[['title', 'Document', (d) => <><strong>{d.title}</strong><div className="cell-sub">{d.type}{(d.e_signed || d.manually_signed) && ', signed'}</div></>], ['finalised_at', 'Date', (d) => day(d.finalised_at)], ['act', '', (d) => <a className="btn btn-ghost btn-sm" href={`/api/hr/documents/mine/${d.id}/pdf`}>Download</a>]]} />
+    </Card>
   );
 }

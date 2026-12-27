@@ -1967,3 +1967,57 @@ input[type='checkbox'] {
   flex: 1;
   min-width: 0;
 }
+
+/* ==========================================================================
+   TRIVON PEOPLE
+   ========================================================================== */
+.sidebar .nav { overflow-y: auto; flex: 1; min-height: 0; margin: 0 -6px 12px; padding: 0 6px; }
+.nav-group { font-size: 11.5px; font-weight: 640; color: var(--muted); padding: 14px 10px 4px; }
+.nav-group:first-child { padding-top: 0; }
+.nav .nav-link { padding: 6px 10px; }
+.menu-toggle { display: none; }
+.stat-grid-auto { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.stat-static { cursor: default; }
+.stat-static:hover { box-shadow: var(--shadow-sm); }
+.stat-good { border-top-color: var(--success); }
+.stat-bad { border-top-color: var(--danger); }
+.stat-warn { border-top-color: #e08a00; }
+.dialog-wide { width: min(860px, calc(100vw - 32px)); }
+.dialog-inner { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.check-list { display: flex; flex-wrap: wrap; gap: 6px 18px; max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.month-grid { border-collapse: collapse; font-size: 12px; }
+.month-grid th, .month-grid td { border: 1px solid var(--border); padding: 4px; text-align: center; min-width: 26px; }
+.month-grid th:first-child, .month-grid td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); min-width: 150px; padding: 4px 8px; }
+.day-present, .day-wfh { background: var(--success-soft); color: var(--success); }
+.day-absent { background: var(--danger-soft); color: var(--danger); }
+.day-half_day, .day-unmarked { background: var(--warning-soft); color: var(--warning); }
+.day-leave, .day-comp_off { background: var(--info-soft); color: var(--info); }
+.day-weekly_off, .day-holiday { background: var(--neutral-soft); color: var(--muted); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: start; }
+.columns > * { min-width: 0; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li { padding: 8px 0; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+.plain-list li:last-child { border-bottom: 0; }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdf-embed { width: 100%; height: 75vh; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.entry-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px; }
+.bell-all { padding: 6px 14px; }
+.card-header .header-actions { margin-left: auto; }
+.code-input { font-size: 22px; letter-spacing: 0.35em; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .menu-toggle { display: inline-flex; margin-left: auto; }
+  .sidebar .nav, .sidebar .sidebar-footer { display: none; }
+  .sidebar-open .nav { display: flex; flex: 1 0 100%; flex-direction: column; flex-wrap: nowrap; max-height: 60vh; margin: 0; }
+  .sidebar-open .sidebar-footer { display: flex; width: 100%; }
+}
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .stat-grid-auto { grid-template-columns: repeat(2, 1fr); }
+}
+.dialog-inner form { padding: 0; }
+.tabs { flex-wrap: wrap; }
+
+/* Keeps hidden labels inside the scrolling table instead of widening the page. */
+.table-wrap { position: relative; }
+.page-header .btn-ghost, .header-actions .btn-ghost, .row-actions .btn-ghost { border-color: var(--border); background: var(--surface, #fff); }
+.toolbar input[type='month'], .toolbar input[type='date'] { width: auto; }

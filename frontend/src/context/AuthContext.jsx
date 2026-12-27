@@ -47,6 +47,14 @@ export function AuthProvider({ children }) {
     return res.data;
   }, []);
 
+  const loginWithCode = useCallback(async (email, code) => {
+    const res = await api.post('/auth/otp/verify', { email, code });
+    setUser(res.data);
+  }, []);
+
+  /** After something that changes the menu, e.g. a feature switch. */
+  const refreshUser = useCallback(async () => setUser((await api.get('/auth/me')).data), []);
+
   const logout = useCallback(async () => {
     await api.post('/auth/logout').catch(() => {});
     setUser(null);
@@ -55,8 +63,11 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => {
     const can = (permission) =>
       Boolean(user?.permissions?.some((p) => p === permission || p.startsWith(`${permission}:`)));
-    return { user, loading, login, logout, can, zoho, refreshZoho: loadZohoStatus };
-  }, [user, loading, login, logout, zoho, loadZohoStatus]);
+    const has = (feature) => Boolean(user?.features?.includes(feature));
+    const ownHas = (feature) => Boolean(user?.own_features?.includes(feature));
+    const globalHas = (feature) => Boolean(user?.global_features?.includes(feature));
+    return { user, loading, login, loginWithCode, refreshUser, logout, can, has, ownHas, globalHas, isHr: can('hr:manage'), zoho, refreshZoho: loadZohoStatus };
+  }, [user, loading, login, loginWithCode, refreshUser, logout, zoho, loadZohoStatus]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

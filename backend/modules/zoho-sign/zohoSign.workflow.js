@@ -16,7 +16,9 @@ import { trimRequestResponse } from './zohoSign.constants.js';
 import { createSigningLinks, embeddedSigningProblems, inviteDueSigners, redirectPages, remindEmbeddedSigners } from '../signing/signingLinks.service.js';
 import * as ZohoAuth from './zohoSign.auth.js';
 import * as ZohoSign from './zohoSign.service.js';
-import { pendingNotification, syncDocument } from './zohoSign.sync.js';
+import { featureOff, featureOn } from '../hr/features.js';
+import { signingChanged } from '../signing/signingEvents.js';
+import { pendingNotification, recoverStuckSending, syncDocument } from './zohoSign.sync.js';
 import { expirationDaysFromDate, validateReadyToSend } from './zohoSign.validation.js';
 
 /** Match Zoho's returned actions to our signer rows without assuming array order. */
@@ -37,11 +39,30 @@ function mapActionsToSigners(actions, signers) {
 }
 
 /**
+ * What became of an earlier attempt: 'draft' (never submitted), 'live' (submitted
+ * or finished) or 'gone'. If Zoho cannot tell us, the error stops the send:
+ * guessing could put two requests in front of the same people.
+ */
+async function previousRequest(document) {
+  let details;
+  try {
+    details = await ZohoSign.getRequest(document.zoho_request_id, document.zoho_environment);
+  } catch (err) {
+    if (err instanceof ZohoApiError && err.httpStatus >= 400 && err.httpStatus < 500 && ![401, 403, 408, 429].includes(err.httpStatus)) return 'gone';
+    throw err;
+  }
+  const status = String(details.request_status ?? '').toLowerCase();
+  if (status === 'draft') return 'draft';
+  return ['recalled', 'declined', 'rejected', 'expired'].includes(status) ? 'gone' : 'live';
+}
+
+/**
  * Send a draft for signature.
  *  1. validate  2. lock (draft|failed → sending)  3. create request with file + recipients
  *  4. persist request/action ids  5. submit with fields  6. record result
  */
 export async function sendForSignature({ documentId, settings, user, ip }) {
+  if (!(await featureOn('zoho_sign'))) throw featureOff('zoho_sign');
   const document = await Document.findById(documentId);
   const signers = await DocumentSigner.listByDocument(documentId);
   const fields = await DocumentSignatureField.listByDocument(documentId);
@@ -94,11 +115,22 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
 
   let requestId = null;
   try {
-    // A previous failed attempt may have left a draft at Zoho with outdated recipients.
+    // The previous attempt may have reached Zoho even though we never saw the answer (e.g. a timeout).
     if (document.zoho_request_id) {
-      await ZohoSign.deleteRequest(document.zoho_request_id).catch((err) =>
-        logger.warn({ documentId, err: err.message }, 'Could not delete the stale Zoho draft; continuing'),
-      );
+      const earlier = await previousRequest(document);
+      if (earlier === 'live') {
+        // Sending again would give the recipients two requests, so carry on with the one they have.
+        await recoverStuckSending(documentId);
+        const adopted = await Document.findById(documentId);
+        if (adopted.document_status === 'sending') throw new ZohoApiError({ message: 'Zoho Sign already has this document, but its status could not be read. Try again in a few minutes.', operation: 'requests.get' });
+        return adopted;
+      }
+      if (earlier === 'draft') {
+        // Outdated recipients and fields: discard it.
+        await ZohoSign.deleteRequest(document.zoho_request_id, { environment: document.zoho_environment }).catch((err) =>
+          logger.warn({ documentId, err: err.message }, 'Could not delete the stale Zoho draft; continuing'),
+        );
+      }
       await Document.update(documentId, { zoho_request_id: null, zoho_document_id: null });
       await DocumentSigner.clearZohoActions(documentId);
     }
@@ -122,7 +154,7 @@ export async function sendForSignature({ documentId, settings, user, ip }) {
 
     // Persist ids immediately so a crash after this point can be recovered (see recoverStuckSending).
     await withTransaction(async (conn) => {
-      await Document.update(documentId, { zoho_request_id: requestId, zoho_document_id: zohoDocumentId, zoho_request_status: created.request_status ?? 'draft' }, conn);
+      await Document.update(documentId, { zoho_request_id: requestId, zoho_document_id: zohoDocumentId, zoho_request_status: created.request_status ?? 'draft', zoho_environment: zohoSignConfig.environment }, conn);
       for (const [signerId, actionId] of actionMap) await DocumentSigner.setZohoAction(signerId, actionId, conn);
       if (embedded) await createSigningLinks(signers, conn);
     });
@@ -207,7 +239,7 @@ export async function remind({ documentId, user, ip }) {
   const signers = await DocumentSigner.listByDocument(documentId);
   const zohoEmailsSomeone =
     document.signing_mode !== 'embedded' || signers.some((s) => !s.is_embedded && s.action_type !== 'VIEW' && !['SIGNED', 'APPROVED', 'DECLINED'].includes(s.action_status));
-  if (zohoEmailsSomeone) await ZohoSign.remindRecipients(document.zoho_request_id);
+  if (zohoEmailsSomeone) await ZohoSign.remindRecipients(document.zoho_request_id, document.zoho_environment);
   const linksSent = await remindEmbeddedSigners({ document, user, ip });
   await Document.update(documentId, { last_reminded_at: new Date() });
   await DocumentActivity.log({
@@ -227,7 +259,7 @@ export async function recall({ documentId, user, ip, reason }) {
     throw conflict('Only documents awaiting signatures can be recalled');
   }
   try {
-    await ZohoSign.recallRequest(document.zoho_request_id);
+    await ZohoSign.recallRequest(document.zoho_request_id, document.zoho_environment);
   } catch (err) {
     // The request may have completed or been declined in the meantime: reconcile before reporting.
     await syncDocument(documentId, { source: 'recall' }).catch(() => {});
@@ -242,5 +274,6 @@ export async function recall({ documentId, user, ip, reason }) {
       conn,
     );
   });
+  await signingChanged(documentId, 'recalled');
   return Document.findById(documentId);
 }

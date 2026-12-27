@@ -84,6 +84,8 @@ The dashboard's "Sent for signature" card counts every document that has left dr
 
 ### Roles
 
+This is the original signing-only model. `sender` and `viewer` are no longer given out; see [section 6](#6-trivon-people) for the current roles.
+
 | Permission | admin | sender | viewer |
 |---|---|---|---|
 | Manage Zoho connection | ✔ | | |
@@ -105,3 +107,54 @@ The dashboard's "Sent for signature" card counts every document that has left dr
 
 - Automated: unit tests (crypto, HMAC, status mapping, field mapping, validation, file sniffing). Integration tests run the real app against MySQL (Docker) and a mock Zoho server that covers OAuth refresh, create, submit, details, remind, recall, PDF and certificate download, 401 token refresh and 503 retries.
 - Manual: a sandbox checklist (`docs/TESTING.md`) covering every scenario in the brief, including the items that only a real Zoho account can confirm (coordinate units, webhook signature format).
+
+## 6. TRIVON PEOPLE
+
+The HR platform is built around the signing engine above, which it reuses unchanged in behaviour. An HR document becomes an ordinary signing document when it is sent, so sending, syncing, reminders and signed copies all go through the same code.
+
+```mermaid
+flowchart LR
+  B[Browser: React] -->|/api| A[Express]
+  A --> H[modules/hr]
+  A --> D[modules/documents and zoho-sign]
+  H -->|send for signature| D
+  D <-->|API and webhooks| Z[Zoho Sign]
+  H --> E[Email service] --> G[Google Workspace SMTP]
+  H & D --> M[(MySQL)]
+  H & D --> F[(Private files)]
+  J[Jobs every 5 min] --> H
+```
+
+### Main records
+
+```mermaid
+erDiagram
+  users ||--o| employees : "signs in as"
+  employees ||--o{ employment_records : "history"
+  employees ||--o{ compensation_records : "pay by date"
+  employees ||--o{ attendance_records : ""
+  employees ||--o{ timesheets : ""
+  employees ||--o{ leave_requests : ""
+  employees ||--o{ generated_documents : ""
+  document_templates ||--o{ generated_documents : ""
+  generated_documents |o--o| documents : "sent for signature as"
+  payroll_runs ||--o{ payroll_entries : ""
+  employees ||--o{ payroll_entries : ""
+  employees ||--o{ employee_exits : ""
+```
+
+The full schema is in `db/migrations/007_people_platform.js`.
+
+### Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Database access | Plain SQL through `mysql2`, not Prisma | The existing application already works this way. |
+| Background work | A scheduler guarded by a MySQL lock, not Redis and BullMQ | One small server, no extra service to run. Reminders are recorded, so they are not repeated. |
+| Files | Private local storage behind `storage.service.js`, not S3 | Same as the signing engine. That file is the place to add S3. |
+| Logging | `pino`, not Winston | Already in use. |
+| Features | One switch per feature, read by the menu, the pages and the API | No separate show or hide setting that could disagree. |
+| Managers | Employees with assigned people, not a role | Access follows the assignment and ends with it. |
+| Missing timesheet | A flag. Only HR decides its effect on pay | It never becomes an absence by itself. |
+| Finalised payroll | Fixed. Differences are adjustments in a later month | Payslips already issued stay true. |
+| Statutory deductions | Entered by HR per person | Rules change and need an accountant. |

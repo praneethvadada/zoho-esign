@@ -8,6 +8,7 @@ import { requireCsrfHeader } from './middleware/auth.middleware.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { documentsRouter } from './modules/documents/documents.routes.js';
+import { hrRouter } from './modules/hr/index.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { mySigningRouter } from './modules/signing/mySigning.routes.js';
 import { publicSigningRouter, signingLinkRouter } from './modules/signing/signing.routes.js';
@@ -34,7 +35,8 @@ export function createApp() {
           frameAncestors: ["'self'"],
           // The signing page shows the provider's signing screen in a frame; it may hand over to
           // other HTTPS pages (e.g. the Aadhaar eSign provider) inside that frame.
-          frameSrc: ["'self'", 'https:'],
+          // blob: is the template preview, a PDF the page has just received from this server.
+          frameSrc: ["'self'", 'https:', 'blob:'],
           objectSrc: ["'none'"],
         },
       },
@@ -63,7 +65,7 @@ export function createApp() {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') return res.status(204).end();
@@ -85,6 +87,7 @@ export function createApp() {
   app.use('/api/documents', signingLinkRouter);
   app.use('/api/me/signing', mySigningRouter);
   app.use('/api/users', usersRouter);
+  app.use('/api/hr', hrRouter);
   app.use('/api', notFoundHandler);
 
   // Serve the built frontend (single-page app) when it exists.

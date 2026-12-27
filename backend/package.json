@@ -20,15 +20,20 @@
     "test:unit": "node --test tests/unit.test.js"
   },
   "dependencies": {
+    "@expo-google-fonts/noto-sans": "^0.4.2",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.13.1",
     "multer": "^2.5.0",
     "mysql2": "^3.27.0",
     "nodemailer": "^11.1.0",
+    "pdfkit": "^0.21.0",
     "pino": "^10.4.0",
+    "read-excel-file": "^9.3.32",
+    "write-excel-file": "^4.1.23",
     "zod": "^4.6.7"
   }
 }

@@ -188,7 +188,7 @@ export async function softDelete({ document, user, ip }) {
   }
   // Clean up an orphaned Zoho draft from a failed send (best effort).
   if (document.document_status === 'failed' && document.zoho_request_id) {
-    await ZohoSign.deleteRequest(document.zoho_request_id).catch((err) => logger.warn({ err: err.message }, 'Could not delete Zoho draft'));
+    await ZohoSign.deleteRequest(document.zoho_request_id, { environment: document.zoho_environment }).catch((err) => logger.warn({ err: err.message }, 'Could not delete Zoho draft'));
   }
   await withTransaction(async (conn) => {
     await Document.update(document.id, { deleted_at: new Date() }, conn);

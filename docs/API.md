@@ -6,10 +6,10 @@ Base URL: `http://localhost:4000/api` (development). All responses are JSON unle
 
 | Topic | Rule |
 |---|---|
-| Authentication | Session cookie `zs_session` (httpOnly, SameSite=Lax), issued by `POST /auth/login`. |
+| Authentication | Session cookie `zs_session` (httpOnly, SameSite=Lax), issued by `POST /auth/otp/verify` or `POST /auth/login`. Sessions are stored and can be ended. |
 | CSRF | Every non-GET request must send `X-Requested-With: XMLHttpRequest`. Webhooks are exempt. |
 | Errors | `{"error": {"code": "...", "message": "...", "details": [...]}}`. Validation errors (422) list `{path, message}` per field. |
-| Access | `admin`: everything. `sender`: own documents. `viewer`: read-only on all documents. A document you cannot read returns **404**, not 403. |
+| Access | `admin`: everything. `hr`: all HR work and every document. `employee`: their own records, and their team's if people are assigned to them. The earlier roles `sender` (own documents) and `viewer` (read-only) still work for existing accounts. A document you cannot read returns **404**, not 403. |
 | Zoho errors | Failed Zoho calls return **502** with `code: ZOHO_API_ERROR`. Zoho not connected returns **503** with `ZOHO_NOT_CONNECTED`. |
 
 For curl, keep a cookie jar:
@@ -26,17 +26,21 @@ curl -c jar -b jar $H -H 'Content-Type: application/json' \
 
 | Method | Path | Notes |
 |---|---|---|
+| POST | `/auth/otp/request` | `{email}`. Always answers the same, whether or not the account exists. |
+| POST | `/auth/otp/verify` | `{email, code}` → user + permissions. |
 | POST | `/auth/login` | `{email, password}` → user + permissions. Rate limited to 10 failures per 15 min. |
 | POST | `/auth/logout` | Clears the session cookie. |
-| GET | `/auth/me` | Current user, with `permissions` and `app_name`. |
-| GET | `/auth/app` | Public: `{app_name}` for the login page. |
+| POST | `/auth/logout-all` | Ends every session of this account. |
+| GET | `/auth/sessions` | This account's sessions. |
+| GET | `/auth/me` | Current user, with `permissions`, `app_name`, features and employee record. |
+| GET | `/auth/app` | Public: `{app_name, …}` for the login page, including whether emailed codes are available. |
 
-### People (`users:manage`, administrators)
+### User accounts (`users:manage`, administrators)
 
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/users` | Everyone: `id, name, email, role, is_active, last_login_at, created_at`. Never password hashes. |
-| POST | `/users` | `{name, email, role, password}` (password at least 10 characters). 409 if the email is taken. Roles: `admin`, `sender`, `viewer`, `employee`. |
+| POST | `/users` | `{name, email, role, password}` (password optional, at least 10 characters). 409 if the email is taken. Roles: `admin`, `hr`, `employee`. |
 | PATCH | `/users/:id` | Any of `{name, role, is_active, password}`. An administrator cannot change their own role or switch themselves off (409). Switching an account off ends its access on its next request. |
 | GET | `/users/directory` | `documents:create`: `[{name, email}]` of active people, for picking recipients. |
 
@@ -172,7 +176,7 @@ It then locks the document (`draft|failed → sending`), creates the Zoho reques
 
 ### Signing on this website (`ZOHO_SIGN_EMBEDDED_SIGNING=true`)
 
-When a document is sent, every `SIGN` recipient is created at Zoho with `is_embedded: true`, so Zoho sends them no email. Each one gets a personal link, `<FRONTEND_URL>/sign#<token>`, emailed from `SMTP_FROM` when it is their turn (immediately for parallel signing), with reminders every `reminder_period` days. The request also sets `redirect_pages`, which sends signers back to `/sign/complete?result=signed|completed|declined|later`. Documents record `signing_mode` (`email` or `embedded`), and signers record `is_embedded`, `invited_at`, `last_invited_at`, `invite_count` and `link_opened_at`. The token is never returned by the API except through the audited "copy link" endpoint below.
+When a document is sent, every `SIGN` recipient is created at Zoho with `is_embedded: true`, so Zoho sends them no email. Each one gets a personal link, `<FRONTEND_URL>/sign#<token>`, emailed from `MAIL_FROM_EMAIL` when it is their turn (immediately for parallel signing), with reminders every `reminder_period` days. The request also sets `redirect_pages`, which sends signers back to `/sign/complete?result=signed|completed|declined|later`. Documents record `signing_mode` (`email` or `embedded`), and signers record `is_embedded`, `invited_at`, `last_invited_at`, `invite_count` and `link_opened_at`. The token is never returned by the API except through the audited "copy link" endpoint below.
 
 Sender endpoints (session cookie, `send` permission on the document):
 
@@ -250,3 +254,98 @@ curl -X POST http://localhost:4000/api/webhooks/zoho-sign -H 'Content-Type: appl
 ## Health
 
 `GET /health` → `{"status":"ok","environment":"sandbox"}`
+
+## HR (`/api/hr`)
+
+All paths below start with `/api/hr`. Successful answers are `{"data": …}`. Dates are `YYYY-MM-DD`, months `YYYY-MM`.
+
+- **Who** says who may call it: *self* (an employee, own records), *team* (a manager or Team Lead, assigned people only), *HR* (HR and administrators), *admin*.
+- When a feature is switched off, its endpoints are refused for everyone it no longer covers.
+
+### People
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /employees?search&status&category_id&department_id&supervisor_id&page&pageSize` | HR, team | Managers get their team, without private details. |
+| `POST /employees` | HR | Creates the record. `activate: true` also sends the invitation. |
+| `GET /employees/options` | HR | Names for pickers. |
+| `GET /employees/export`, `?template=1` | HR | Excel export, or the empty import sheet. |
+| `POST /employees/import` | HR | Excel file. Reports problems by row. |
+| `GET`, `PUT /employees/me` | self | Own profile, contacts, education, skills, bank and PAN. |
+| `GET`, `PUT /employees/:id` | HR (GET: team) | Changes go to the employment history and the audit log. |
+| `POST /employees/:id/activate` | HR | Activates the account and sends the invitation. |
+| `POST /employees/:id/compensation` | HR | A new pay record from a date. Earlier records are kept. |
+| `POST /employees/:id/shift`, `/confirm-probation`, `/tasks`, `/complete-onboarding` | HR | |
+| `PUT /employees/:id/tasks/:taskId` | HR | Onboarding checklist. |
+| `GET /employees/onboarding/open` | HR | Everyone still onboarding. |
+| `GET`, `POST /extensions`, `POST /extensions/:id/cancel` | HR | New terms apply when the agreement is finished and the date has come. |
+
+### Time
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /attendance/me?month` | self | |
+| `POST /attendance/me/check-in`, `/check-out` | self | Needs *Employee attendance login*. |
+| `POST /attendance/me-corrections` | self | `{work_date, requested_status, reason}` |
+| `GET /attendance/day?date`, `/month?month` | HR, team | |
+| `POST /attendance/mark` | HR, team | `{date, entries: [{employee_id, status, remarks}], reason}`. A locked month accepts only HR, with a reason. |
+| `GET /attendance/corrections`, `POST /attendance/corrections/:id` | HR, team | |
+| `POST /attendance/locks` | HR | Locks or unlocks a month. |
+| `GET /timesheets/me?month`, `PUT /timesheets/me` | self | `{work_date, entries, submit}` |
+| `GET /timesheets/team?month`, `GET /timesheets/:id`, `POST /timesheets/:id/review` | HR, team | `decision`: `approved`, `rejected`, `correction`. |
+| `POST /timesheets/finalise` | HR | `outcome`: `accepted`, `excused`, `unpaid`. |
+| `GET /leave?employee_id&year`, `GET /leave/calendar?from&to` | self, team, HR | |
+| `POST /leave`, `POST /leave/:id/cancel` | self, HR | |
+| `PUT /leave/balance` | HR | Adjusts a balance, with a reason. |
+
+### Pay
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /payroll/me`, `GET /payroll/me/:id/payslip` | self | Finalised months only. |
+| `GET /payroll`, `GET /payroll/:month` | HR | |
+| `POST /payroll/:month/calculate` | HR | Repeatable until finalised. |
+| `POST /payroll/:month/finalise` | HR | `{accept_exceptions, reason}`. 409 while there are unresolved exceptions. |
+| `POST /payroll/adjustments`, `DELETE /payroll/adjustments/:id` | HR | Negative amounts are deductions. |
+| `POST /payroll/entries/:id/pay`, `GET /payroll/entries/:id/payslip` | HR | Records a payment; moves no money. |
+| `GET /expenses?scope=me\|team\|all`, `POST /expenses`, `POST /expenses/:id/cancel` | self, team, HR | |
+| `POST /expenses/:id/pay` | HR | For claims paid outside payroll. |
+
+### Documents
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /documents/mine`, `GET /documents/mine/:id/pdf` | self | Finished documents only. |
+| `GET`, `POST /documents`; `GET`, `PUT /documents/:id`; `GET /documents/:id/pdf` | HR | Text can change only before it is sent. |
+| `POST /documents/:id/approve` | HR | |
+| `POST /documents/:id/send` | HR | Sends through Zoho Sign. `{prepare_only: true}` stops at field placement. |
+| `POST /documents/:id/finalise` | HR | Issues it, or stores a copy signed on paper. |
+| `POST /documents/:id/email`, `/revise`, `/void` | HR | `revise` makes a new version. Signed files are never replaced. |
+| `GET /documents/:id/versions/:versionId/pdf` | HR | |
+| `GET /documents/library` | HR | Types, templates, clauses, conditions and placeholders. |
+| `POST /documents/library/:kind`, `PUT …/:id`, `GET …/:id/versions` | HR | `kind`: `types`, `templates`, `clauses`. |
+| `POST /documents/library-tools/import-docx`, `/preview` | HR | |
+
+### Everything else
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /exits/mine`, `POST /exits/resign` | self | |
+| `GET`, `POST /exits`; `GET`, `PUT /exits/:id`; `POST /exits/:id/cancel`, `/settlement`, `/complete`; `PUT /exits/:id/clearances/:item` | HR | Certificates are created only when chosen. |
+| `GET /approvals`, `POST /approvals/:id/decide` | the approver | `{approve, note}` |
+| `GET /performance?scope&employee_id`, `/goals`, `/reviews`, `/feedback` | self, team, HR | Self-assessment, then the manager's review. |
+| `GET /training/mine`, `POST /training/mine/:id/complete` | self | |
+| `GET`, `POST /training`, `PUT /training/:id`, `POST /training/:id/assign` | HR | |
+| `GET /assets/mine`, `POST /assets/mine/:id/acknowledge` | self | |
+| `GET`, `POST /assets`; `GET`, `PUT /assets/:id`; `POST /assets/:id/assign`, `/return`, `/maintenance` | HR | |
+| `GET /reports`, `GET /reports/:key?month\|from&to&department_id&format` | HR | `format`: `json`, `xlsx`, `csv`, `pdf`. |
+| `GET /dashboard/me`, `/team`, `/hr` | self, team, HR | |
+| `GET /masters`, `POST /masters/:kind`, `PUT /masters/:kind/:id` | HR | Entries are archived, not deleted. |
+| `POST /files`, `GET /files/:id` | the owner, their manager for work files, HR | Private uploads. |
+| `GET`, `PUT /settings/:key` | HR (`company`: admin) | `company`, `approvals`, `reminders`. |
+| `GET /features`, `PUT /features/:key` | HR | `{enabled, category_ids, employee_overrides}` |
+| `GET /email-templates`, `PUT /email-templates/:id`, `GET /email-logs` | HR | Status `accepted` means the mail server took it, not that it was delivered. |
+| `GET /smtp`, `POST /smtp/test` | admin | The password is never returned. |
+| `GET /audit` | admin | Read-only. |
+| `GET`, `POST /announcements` | everyone; HR posts | |
+| `GET`, `POST /helpdesk` | self, HR | |

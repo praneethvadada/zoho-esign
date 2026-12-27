@@ -17,10 +17,12 @@ export function getPool() {
       connectionLimit: config.db.connectionLimit,
       waitForConnections: true,
       timezone: 'Z',
-      dateStrings: false,
+      dateStrings: ['DATE'], // calendar dates stay 'YYYY-MM-DD'; timestamps are Date objects
       supportBigNumbers: true,
       charset: 'utf8mb4',
     });
+    // Timestamps are stored and compared in UTC whatever the server's own time zone is.
+    pool.on('connection', (conn) => conn.query("SET time_zone = '+00:00'"));
   }
   return pool;
 }

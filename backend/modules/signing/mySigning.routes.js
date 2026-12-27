@@ -14,6 +14,8 @@ import * as Document from '../../models/Document.js';
 import * as DocumentSigner from '../../models/DocumentSigner.js';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
+import { first } from '../../utils/sql.js';
+import { featureOff, featureOn } from '../hr/features.js';
 import { notFound } from '../../utils/errors.js';
 import * as controller from '../documents/documents.controller.js';
 import { limiter } from './signing.routes.js';
@@ -50,7 +52,12 @@ async function loadMine(user, signerId) {
 }
 
 export const mySigningRouter = Router();
-mySigningRouter.use(authenticate);
+mySigningRouter.use(authenticate, async (req, _res, next) => {
+  // Employees use this through "Employee document access"; other accounts are not affected by the switch.
+  if (req.user.role !== 'employee') return next();
+  const employee = await first('SELECT id, category_id FROM employees WHERE user_id = ?', [req.user.id]);
+  return next(employee && !(await featureOn('employee_documents', employee)) ? featureOff('employee_documents') : undefined);
+});
 
 mySigningRouter.get('/', async (req, res) => {
   const rows = await DocumentSigner.listSentToEmail(req.user.email, HIDDEN_STATUSES);

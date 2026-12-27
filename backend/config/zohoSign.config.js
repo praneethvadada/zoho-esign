@@ -127,9 +127,12 @@ export function defaultAccountsUrl() {
   return zohoSignConfig.accountsUrlOverride || accountsUrlFor(zohoSignConfig.dataCenter);
 }
 
-/** API base for a given data centre, honouring the explicit override. */
-export function apiBaseUrl(dataCenter = zohoSignConfig.dataCenter) {
-  return zohoSignConfig.apiBaseUrlOverride || signApiBaseFor(dataCenter, zohoSignConfig.environment);
+/**
+ * API base for a data centre, honouring the explicit override. Pass a document's own
+ * environment, so sandbox documents keep working after switching to production.
+ */
+export function apiBaseUrl(dataCenter = zohoSignConfig.dataCenter, environment = zohoSignConfig.environment) {
+  return zohoSignConfig.apiBaseUrlOverride || signApiBaseFor(dataCenter, environment);
 }
 
 /** Hosts we are willing to send the client secret to during the OAuth code exchange. */

@@ -39,6 +39,8 @@ export async function notifyOwner(document, { type, title, message }) {
         subject: title,
         text: message,
         link: `${config.frontendUrl}/documents/${document.id}`,
+        templateKey: type,
+        documentId: Number(document.id),
       });
     }
   } catch (err) {

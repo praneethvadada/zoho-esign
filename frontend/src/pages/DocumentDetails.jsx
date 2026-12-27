@@ -52,7 +52,7 @@ export function DocumentDetails() {
         <Alert tone="danger" title={error.status === 404 ? 'Document not found' : 'Could not load the document'}>
           {error.status === 404 ? 'It may have been deleted, or you may not have access to it.' : error.message}
         </Alert>
-        <Link to="/" className="btn btn-ghost">
+        <Link to="/signing" className="btn btn-ghost">
           ← Back to documents
         </Link>
       </div>
@@ -109,7 +109,7 @@ export function DocumentDetails() {
   return (
     <div className="page">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/">Documents</Link> <span aria-hidden="true">/</span> <span>#{document.id}</span>
+        <Link to="/signing">Documents</Link> <span aria-hidden="true">/</span> <span>#{document.id}</span>
       </nav>
       <div className="page-header">
         <div>

@@ -6,20 +6,26 @@
  * documents the user created. Ownership is checked in canAccessDocument().
  *
  * Every signed-in user, whatever their role, can see and sign the documents
- * sent to their own email address ("My documents"). An employee can do only that.
+ * sent to their own email address ("My documents"). An employee's other access
+ * (own records, assigned team) comes from their employee record: modules/hr/access.js.
  */
-export const ROLES = Object.freeze(['admin', 'sender', 'viewer', 'employee']);
+export const ROLES = Object.freeze(['admin', 'hr', 'sender', 'viewer', 'employee']);
+/** Roles that can be given to people. "sender" and "viewer" only remain for accounts created before TRIVON PEOPLE. */
+export const ASSIGNABLE_ROLES = Object.freeze(['admin', 'hr', 'employee']);
+
+const HR_PERMISSIONS = [
+  'hr:manage',
+  'documents:create',
+  'documents:read:any',
+  'documents:write:any',
+  'documents:send:any',
+  'documents:delete:any',
+];
 
 const ROLE_PERMISSIONS = Object.freeze({
-  admin: [
-    'zoho:manage',
-    'users:manage',
-    'documents:create',
-    'documents:read:any',
-    'documents:write:any',
-    'documents:send:any',
-    'documents:delete:any',
-  ],
+  // Admin owns the system: HR and administrator accounts, Zoho and email connections, the audit log.
+  admin: ['zoho:manage', 'users:manage', 'system:manage', 'audit:read', ...HR_PERMISSIONS],
+  hr: HR_PERMISSIONS,
   sender: [
     'documents:create',
     'documents:read:own',

@@ -19,7 +19,7 @@ import * as DocumentSigner from '../../models/DocumentSigner.js';
 import * as Notification from '../../models/Notification.js';
 import * as User from '../../models/User.js';
 import { decrypt, encrypt, randomToken, sha256 } from '../../services/crypto.service.js';
-import { isEmailConfigured, sendEmail } from '../../services/email.service.js';
+import { isEmailConfigured, renderTemplate, sendEmail } from '../../services/email.service.js';
 import { conflict, notFound } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { NOTIFICATION_TYPES, notifyOwner } from '../notifications/notification.service.js';
@@ -115,30 +115,27 @@ export function signerState(document, signers, signer) {
   }
 }
 
-function inviteText(document, signer, { reminder, inApp }) {
-  const sender = document.created_by_name || 'The sender';
-  const lines = [
-    `Hello ${signer.recipient_name},`,
-    '',
-    reminder
-      ? `This is a reminder that ${sender} is waiting for your signature on "${document.document_name}".`
-      : `${sender} has asked you to sign "${document.document_name}".`,
-  ];
-  if (document.email_message) lines.push('', document.email_message);
-  if (signer.private_notes) lines.push('', `Note for you: ${signer.private_notes}`);
+/** The wording is a template HR can edit (Settings › Email templates). */
+async function inviteText(document, signer, { reminder, inApp }) {
+  const details = [];
+  if (document.email_message) details.push(document.email_message);
+  if (signer.private_notes) details.push(`Note for you: ${signer.private_notes}`);
   if (signer.signing_method === 'AADHAAR') {
-    lines.push('', 'You will sign with Aadhaar eSign: keep the mobile number linked to your Aadhaar handy for the OTP.');
+    details.push('You will sign with Aadhaar eSign: keep the mobile number linked to your Aadhaar handy for the OTP.');
   }
   if (document.expires_at) {
-    lines.push('', `Please sign before ${new Date(document.expires_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}.`);
+    details.push(`Please sign before ${new Date(document.expires_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}.`);
   }
-  lines.push(
-    '',
-    inApp
+  const { text } = await renderTemplate(reminder ? 'signing_reminder' : 'signing_request', {
+    recipient_name: signer.recipient_name,
+    sender_name: document.created_by_name || 'The sender',
+    document_name: document.document_name,
+    details: details.join('\n\n'),
+    instructions: inApp
       ? `Log in to ${config.appName} and open My documents to review and sign.`
       : 'Use the button below to review and sign. This link is personal to you: please do not forward it.',
-  );
-  return lines.join('\n');
+  });
+  return text;
 }
 
 /**
@@ -167,7 +164,9 @@ async function deliverInvite(document, signer, { reminder = false } = {}) {
   const email = await sendEmail({
     to: signer.recipient_email,
     subject: reminder ? `Reminder: ${subjectBase}` : subjectBase,
-    text: inviteText(document, signer, { reminder, inApp }),
+    templateKey: reminder ? 'signing_reminder' : 'signing_request',
+    documentId: Number(document.id),
+    text: await inviteText(document, signer, { reminder, inApp }),
     link: inApp ? myDocumentsLink(signer.id) : signingLinkFor(decrypt(signer.signing_token_encrypted)),
     linkLabel: inApp ? 'Log in to sign' : 'Review and sign',
     replyTo: document.created_by_email || undefined,

@@ -104,18 +104,26 @@ ZOHO_SIGN_REDIRECT_URI=https://sign.example.com/api/zoho-sign/callback
 ZOHO_SIGN_DATA_CENTER=com            # in, eu, com.au … where your Zoho account lives
 # ZOHO_SIGN_REQUIRE_AADHAAR=true     # every signer must use Aadhaar eSign (needs DATA_CENTER=in)
 # ZOHO_SIGN_AADHAAR_DEFAULT=true     # or: Aadhaar preselected, the sender may change it per signer
-# ZOHO_SIGN_EMBEDDED_SIGNING=true    # signers sign on this site (in their account, or by emailed link); links come from SMTP_FROM
-# APP_NAME=Your Company Sign         # platform name on the login page, sidebar, signing pages and emails
+# ZOHO_SIGN_EMBEDDED_SIGNING=true    # signers sign on this site (in their account, or by emailed link); links come from MAIL_FROM_EMAIL
 ZOHO_SIGN_ENVIRONMENT=sandbox        # switch to production after the sandbox checklist passes
 ZOHO_SIGN_WEBHOOK_SECRET=<generated>
 
-SMTP_HOST=… SMTP_USER=… SMTP_PASSWORD=… SMTP_FROM=…   # optional, but required with ZOHO_SIGN_EMBEDDED_SIGNING
+APP_NAME=TRIVON PEOPLE
+APP_TIME_ZONE=Asia/Kolkata
+
+SMTP_HOST=smtp.gmail.com             # needed: people sign in with emailed codes
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=hr@trivonssn.com
+SMTP_PASSWORD=<app password, see below>
+MAIL_FROM_NAME=TRIVON PEOPLE
+MAIL_FROM_EMAIL=hr@trivonssn.com
 ```
 
 `DB_SOCKET_PATH` is important. Over TCP without TLS, MySQL 8 refuses the app's login after every MySQL restart, and the app would then fail to start after a reboot. The socket avoids this.
 
 Store `JWT_SECRET` and `ENCRYPTION_KEY` in a password manager:
-- Losing `ENCRYPTION_KEY` means reconnecting Zoho and re-entering offline verification codes.
+- Losing `ENCRYPTION_KEY` makes **every stored bank account and PAN unreadable**, and means reconnecting Zoho and re-entering offline verification codes. Never change it once people have entered their details.
 - Changing `JWT_SECRET` signs everyone out.
 
 Lock down the secrets and create the storage folder:
@@ -124,6 +132,17 @@ Lock down the secrets and create the storage folder:
 chown root:zohosign .env && chmod 640 .env
 install -d -o zohosign -g zohosign -m 750 /opt/zoho-esign/backend/storage
 ```
+
+### Google Workspace email
+
+1. Sign in to the `hr@trivonssn.com` mailbox and turn on **2-Step Verification** (Google Account › Security).
+2. Create an **App password** and put it in `SMTP_PASSWORD`. Do not use the mailbox password. If App passwords are missing, the Workspace administrator has to allow them.
+3. Check that the domain of the sending address (`trivonssn.com`) has SPF, DKIM and DMARC set up in Google Workspace. Otherwise sign-in codes may land in spam.
+4. After step 5 below, run `npm run email:test -- you@example.com`, or use **Settings › Email › Mail server**.
+
+The site's address and the sending address may be on different domains, as TRIVONEXUS.com and trivonssn.com are. Both come from `.env`; neither is written into the code. Tell staff which address to expect mail from.
+
+Google limits how many messages a mailbox can send in a day. Failed emails are retried and shown in **Settings › Email › Log**.
 
 ## 5. Install, migrate, build
 
@@ -139,7 +158,7 @@ npm ci && npm run build           # the backend serves frontend/dist
 
 After you have signed in once, remove `SEED_ADMIN_PASSWORD` from `.env`.
 
-If you set up SMTP, check it with `npm run email:test -- you@yourcompany.com` (run in `backend`). On failure it says what to fix.
+Check the email settings with `npm run email:test -- you@yourcompany.com` (run in `backend`). On failure it says what to fix.
 
 ## 6. Start the app
 
@@ -204,7 +223,9 @@ systemctl start zoho-esign
 
 ## 10. Updating
 
-Run a backup first. Then repeat the rsync from step 3 and, on the server:
+Run a backup first.
+
+Updating from the earlier signing-only version runs migration `007`. Documents, accounts and signing history are kept. **Everyone is signed out once**, because sessions are now stored in the database. `sender` and `viewer` accounts keep working; change them to HR in **Settings › User accounts** when ready. `npm run migrate:down` removes the HR tables **and their data**, so do not use it to go back after real use: restore the backup instead. Then repeat the rsync from step 3 and, on the server:
 
 ```bash
 cd /opt/zoho-esign/backend && npm ci --omit=dev && npm run migrate
